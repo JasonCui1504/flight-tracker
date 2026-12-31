@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { arrival, delayMinutes, departure, estimatePosition, pickFlight, refreshDelay, type Flight, type FlightReply, type Moment, type Place, type Position } from "@/lib/flight";
 import { dayShift, longDate, shortDate, span, time, zoneName } from "@/lib/format";
 import RouteMap from "./RouteMap";
+import { action, field, Out, select, Shell } from "./ui";
 
 const CODE_KEY = "flights-code";
 const POSITION_EVERY = 15_000;
@@ -150,12 +151,10 @@ export default function Tracker() {
   const label = flight ? `Map of ${flight.ident}${flight.from && flight.to ? ` from ${flight.from.city || flight.from.code} to ${flight.to.city || flight.to.code}` : ""}` : "Map of the world";
 
   return (
-    <main className="lg:grid lg:h-dvh lg:grid-cols-[26rem_minmax(0,1fr)]">
-      <div className="sticky top-0 h-[42svh] lg:relative lg:order-2 lg:h-dvh">
-        <RouteMap key={`${flight?.from?.code}-${flight?.to?.code}`} from={flight?.from ?? null} to={flight?.to ?? null} plane={plane} estimated={!heard} label={label} />
-      </div>
-
-      <div className="relative z-10 -mt-4 min-h-[calc(58svh+1rem)] rounded-t-2xl border-t border-line bg-canvas px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 lg:order-1 lg:mt-0 lg:flex lg:h-dvh lg:min-h-0 lg:flex-col lg:overflow-y-auto lg:rounded-none lg:border-r lg:border-t-0 lg:px-6">
+    <Shell
+      here="/"
+      map={<RouteMap key={`${flight?.from?.code}-${flight?.to?.code}`} from={flight?.from ?? null} to={flight?.to ?? null} plane={plane} estimated={!heard} label={label} />}
+    >
         <SearchForm key={number} initial={number} busy={waiting} onSearch={search} />
 
         {!number && (
@@ -177,7 +176,7 @@ export default function Tracker() {
         {data && flight && (
           <>
             {data.flights.length > 1 && <Dates flights={data.flights} flight={flight} now={now} onPick={setChosen} />}
-            <Details flight={flight} now={now} heard={heard} guessed={Boolean(guess)} looked={looked} failed={Boolean(looked && fix?.failed)} />
+            <Details flight={flight} now={now} heard={heard} guessed={Boolean(guess)} looked={looked} failed={Boolean(looked && fix?.failed)} locked={data.locked} />
           </>
         )}
 
@@ -199,29 +198,45 @@ export default function Tracker() {
           <p className="mt-6 border-t border-line pt-4 text-sm text-faint">The schedule, delays and gates aren&apos;t set up on this site yet.</p>
         )}
 
-        <footer className="mt-8 text-xs leading-relaxed text-faint lg:mt-auto lg:pt-8">
-          {data && data.level === "full" && <>Updated {span(now - data.at) === "0 min" ? "just now" : `${span(now - data.at)} ago`}. </>}
-          {data?.level === "full" && <>Flight data from <Out href="https://www.flightaware.com">FlightAware</Out>. </>}
-          {data?.spending && (
-            <>
-              FlightAware use this month: ${data.spending.used.toFixed(2)}. Lookups stop at ${data.spending.limit.toFixed(2)}.{" "}
-            </>
+        <footer className="mt-8 text-xs text-faint lg:mt-auto lg:pt-8">
+          {data?.level === "full" && (
+            <dl className="mb-3 grid grid-cols-2 gap-2">
+              <Tile name="Last updated">{span(now - data.at) === "0 min" ? "Just now" : `${span(now - data.at)} ago`}</Tile>
+              {data.spending && (
+                <Tile name="FlightAware this month">
+                  ${data.spending.used.toFixed(2)} <span className="text-sm font-normal text-faint">of ${data.spending.limit.toFixed(2)}</span>
+                  <span aria-hidden="true" className="mt-2 block h-1 overflow-hidden rounded-full bg-line">
+                    <span className={`block h-full rounded-full ${data.spending.used > data.spending.limit * 0.8 ? "bg-late" : "bg-good"}`} style={{ width: `${Math.min(100, (data.spending.used / data.spending.limit) * 100)}%` }} />
+                  </span>
+                </Tile>
+              )}
+            </dl>
           )}
-          Live positions from <Out href="https://adsb.fi">adsb.fi</Out> and <Out href="https://adsb.lol">adsb.lol</Out>.
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+            {data?.level === "full" && (
+              <>
+                <dt>Times and gates</dt>
+                <dd className="text-right">
+                  <Out href="https://www.flightaware.com">FlightAware</Out>
+                </dd>
+              </>
+            )}
+            <dt>Live position</dt>
+            <dd className="text-right">
+              <Out href="https://adsb.fi">adsb.fi</Out>, <Out href="https://adsb.lol">adsb.lol</Out>
+            </dd>
+          </dl>
         </footer>
-      </div>
-    </main>
+    </Shell>
   );
 }
 
-const Out = ({ href, children }: { href: string; children: ReactNode }) => (
-  <a href={href} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-prose">
-    {children}
-  </a>
+const Tile = ({ name, children }: { name: string; children: ReactNode }) => (
+  <div className="rounded-lg border border-line bg-surface px-3 py-2.5">
+    <dt>{name}</dt>
+    <dd className="mt-0.5 text-base font-semibold text-prose">{children}</dd>
+  </div>
 );
-
-const field = "h-12 min-w-0 flex-1 rounded-lg border border-line bg-surface px-4 text-base text-prose placeholder:text-faint";
-const action = "h-12 shrink-0 cursor-pointer rounded-lg bg-prose px-5 font-semibold text-canvas hover:bg-white disabled:cursor-default disabled:opacity-60";
 
 function SearchForm({ initial, busy, onSearch }: { initial: string; busy: boolean; onSearch: (s: string) => void }) {
   const [text, setText] = useState(initial);
@@ -264,10 +279,11 @@ function Unlock({ wrong, onCode }: { wrong: boolean; onCode: (code: string) => P
   return (
     <form onSubmit={submit} className="mt-6 border-t border-line pt-5">
       <label htmlFor="code" className="text-sm text-subtle">
-        Enter the access code to see the route, times, delays and gates. This device will remember it.
+        This flight&apos;s route, times, delays and gates are locked.
       </label>
+      <p className="mt-1 text-sm text-faint">If this is your site, enter the access code you made up when you set it up (not your FlightAware key). You only do this once per device.</p>
       <div className="mt-3 flex gap-2">
-        <input id="code" type="password" autoComplete="current-password" value={text} onChange={(e) => setText(e.target.value)} className={field} />
+        <input id="code" placeholder="Access code" type="password" autoComplete="current-password" value={text} onChange={(e) => setText(e.target.value)} className={field} />
         <button disabled={busy || !text.trim()} className={action}>
           Unlock
         </button>
@@ -292,7 +308,7 @@ function Dates({ flights, flight, now, onPick }: { flights: Flight[]; flight: Fl
     {routes.size > 1 && <p className="mt-4 text-sm text-late">This number is used for more than one flight. Check that yours is picked.</p>}
     <label className="mt-4 flex items-center gap-3 text-sm text-subtle">
       {routes.size > 1 ? "Flight" : "Date"}
-      <select value={flight.id} onChange={(e) => onPick(e.target.value)} className="h-11 min-w-0 flex-1 cursor-pointer rounded-lg border border-line bg-surface px-3 text-base text-prose">
+      <select value={flight.id} onChange={(e) => onPick(e.target.value)} className={`${select} flex-1`}>
         {options.map(({ f, at }) => (
           <option key={f.id} value={f.id}>
             {shortDate(at, f.from?.tz ?? "UTC", now)}, {time(at, f.from?.tz ?? "UTC")}
@@ -344,7 +360,7 @@ function headline(f: Flight, now: number, heard: Position | null, looked: boolea
   }
 }
 
-function Details({ flight: f, now, heard, guessed, looked, failed }: { flight: Flight; now: number; heard: Position | null; guessed: boolean; looked: boolean; failed: boolean }) {
+function Details({ flight: f, now, heard, guessed, looked, failed, locked }: { flight: Flight; now: number; heard: Position | null; guessed: boolean; looked: boolean; failed: boolean; locked: boolean }) {
   const { title, tone, note } = headline(f, now, heard, looked, failed);
   const dep = departure(f);
   const arr = arrival(f);
@@ -389,7 +405,7 @@ function Details({ flight: f, now, heard, guessed, looked, failed }: { flight: F
           ))}
         </dl>
       )}
-      {f.phase === "unknown" && !f.from && heard && <p className="mt-5 text-sm text-faint">Without FlightAware there&apos;s no reliable way to tell its route.</p>}
+      {f.phase === "unknown" && heard && !locked && <p className="mt-5 text-sm text-faint">Without FlightAware there&apos;s no reliable way to tell its route.</p>}
       {guessed && <p className="mt-5 text-sm text-faint">There&apos;s no live signal from this plane right now, so its place on the map is estimated from the schedule.</p>}
     </div>
   );

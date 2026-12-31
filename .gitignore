@@ -43,3 +43,6 @@ next-env.d.ts
 
 # local databases (travel; the finance dashboard moved to its own repo)
 /.data/
+
+# US on-time records, downloaded by scripts/build-history.mjs
+/.history-cache/
