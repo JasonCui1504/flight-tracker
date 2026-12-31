@@ -95,3 +95,22 @@ export function months({ first, last }: Pick<HistoryIndex, "first" | "last">): [
   }
   return out;
 }
+
+export type Grade = "good" | "fair" | "poor";
+
+/**
+ * Where a share turns from good to fair to poor, in whole percent. For arriving
+ * on time that's close to the best and worst quarter of US routes (81% and 72%
+ * in 2025-26, with 75% for all flights). A missed connection costs more, so a
+ * layover has to do better.
+ */
+export const CUTS = { onTime: [80, 70], layover: [90, 75] } as const;
+
+/** Graded on the rounded figure, so the colour always agrees with the number shown. */
+export function grade(share: number, [good, fair]: readonly [number, number]): Grade {
+  const p = Math.round(share * 100);
+  return p >= good ? "good" : p >= fair ? "fair" : "poor";
+}
+
+/** The same for figures where less is better, such as minutes late. Null is off the scale. */
+export const gradeLow = (n: number | null, good: number, fair: number): Grade => (n === null || n > fair ? "poor" : n > good ? "fair" : "good");

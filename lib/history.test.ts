@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { airport } from "./airports.ts";
-import { add, bucket, EDGES, findAirport, flights, lateAt, months, ON_TIME, under, type Tally } from "./history.ts";
+import { add, bucket, CUTS, EDGES, findAirport, flights, grade, gradeLow, lateAt, months, ON_TIME, type Tally, under } from "./history.ts";
 
 const tally = (late: number[], cancelled = 0, diverted = 0): Tally => {
   const t: Tally = [cancelled, diverted];
@@ -68,4 +68,10 @@ test("an airport is found by its old code too", () => {
   assert.deepEqual([airport("PBI")?.city, airport("PBI")?.code, airport("KPBI")?.code], ["West Palm Beach", "PBI", "PBI"]);
   assert.equal(airport("KJFK")?.code, "JFK");
   assert.equal(airport("QQQ"), null);
+});
+
+test("grades agree with the rounded figure", () => {
+  assert.deepEqual([0.796, 0.794, 0.695, 0.694].map((x) => grade(x, CUTS.onTime)), ["good", "fair", "fair", "poor"]);
+  assert.deepEqual([0.9, 0.82, 0.7].map((x) => grade(x, CUTS.layover)), ["good", "fair", "poor"]);
+  assert.deepEqual([-10, 35, 40, 60, 65, null].map((x) => gradeLow(x, 35, 60)), ["good", "good", "fair", "fair", "poor", "poor"]);
 });

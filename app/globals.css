@@ -14,7 +14,6 @@
   --late: #f2b45c;
   --early: #7fc3f0;
   --bad: #f28b7d;
-  --bar: #6f9d79;
 }
 
 @theme inline {
@@ -29,7 +28,6 @@
   --color-late: var(--late);
   --color-early: var(--early);
   --color-bad: var(--bad);
-  --color-bar: var(--bar);
   --font-sans: "Geist Variable", system-ui, sans-serif;
 }
 

@@ -4,13 +4,20 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { airlineByCode } from "@/lib/airlines";
 import type { Place } from "@/lib/flight";
-import { add, DOORS, findAirport, flights, lateAt, months, ON_TIME, under, type FromAirport, type HistoryIndex, type Tally } from "@/lib/history";
+import { add, CUTS, DOORS, findAirport, flights, grade, gradeLow, lateAt, months, ON_TIME, under, type FromAirport, type Grade, type HistoryIndex, type Tally } from "@/lib/history";
 import RouteMap from "../RouteMap";
 import { action, field, Out, select, Shell } from "../ui";
 
 const LAYOVERS = [30, 40, 45, 50, 60, 75, 90, 105, 120];
 const WALKS = [10, 20, 30, 40];
 const FEW = 30;
+
+/** Colours for how good a figure is. The words and numbers always say it too. */
+const LOOK: Record<Grade, { text: string; label: string; bar: string; soft: string }> = {
+  good: { text: "text-good", label: "bg-good/20 text-good", bar: "bg-good", soft: "bg-good/65" },
+  fair: { text: "text-late", label: "bg-late/20 text-late", bar: "bg-late", soft: "bg-late/65" },
+  poor: { text: "text-bad", label: "bg-bad/20 text-bad", bar: "bg-bad", soft: "bg-bad/65" },
+};
 
 const files = new Map<string, Promise<unknown>>();
 /** Each file is fetched once; a failed one can be tried again. */
@@ -223,10 +230,16 @@ function Results({ index, from, to, route, airline, hour: asked, layover, walk, 
   const share = measure(all);
   const typical = lateAt(all, 0.5);
   const bad = lateAt(all, 0.9);
-  const facts: [string, string][] = [
-    ["Typical arrival", typical === null ? "Over 3 hours late" : lateness(typical)],
-    ["Worst 1 in 10", bad === null ? "Over 3 hours late" : bad > 0 ? `About ${bad}+ min late` : lateness(bad)],
-    ["Cancelled", pct((all[0] ?? 0) / n)],
+  const cuts = layover ? CUTS.layover : CUTS.onTime;
+  // Too few flights to call it good or bad.
+  const rated = n < FEW ? null : grade(share, cuts);
+  const verdict = rated && (layover ? { good: "Good odds", fair: "Some risk", poor: "Risky" } : { good: "Good", fair: "Average", poor: "Poor" })[rated];
+  const cancelled = (all[0] ?? 0) / n;
+  const tone = (g: Grade) => (n < FEW ? "" : LOOK[g].text);
+  const facts: [string, string, string?][] = [
+    ["Typical arrival", typical === null ? "Over 3 hours late" : lateness(typical), typical !== null && typical <= -5 && n >= FEW ? "text-early" : tone(gradeLow(typical, 14, 29))],
+    ["Worst 1 in 10", bad === null ? "Over 3 hours late" : bad > 0 ? `About ${bad}+ min late` : lateness(bad), tone(gradeLow(bad, 35, 60))],
+    ["Cancelled", pct(cancelled), tone(gradeLow(Math.round(cancelled * 100), 1, 2))],
     ["Flights counted", n.toLocaleString("en-US")],
   ];
 
@@ -269,9 +282,12 @@ function Results({ index, from, to, route, airline, hour: asked, layover, walk, 
       </div>
 
       <section className="mt-6 border-t border-line pt-5">
-        <p className="text-5xl font-semibold tracking-tight" style={{ fontVariantNumeric: "proportional-nums" }}>
-          {pct(share)}
-        </p>
+        <div className="flex items-center gap-3">
+          <p className={`text-5xl font-semibold tracking-tight ${rated ? LOOK[rated].text : ""}`} style={{ fontVariantNumeric: "proportional-nums" }}>
+            {pct(share)}
+          </p>
+          {rated && <span className={`rounded-md px-2.5 py-1 text-sm font-medium ${LOOK[rated].label}`}>{verdict}</span>}
+        </div>
         <h2 className="mt-1 text-lg">{layover ? `would have made a ${layover} min layover` : "arrived on time"}</h2>
         <p className="mt-2 text-sm leading-relaxed text-faint">
           {!layover
@@ -293,17 +309,26 @@ function Results({ index, from, to, route, airline, hour: asked, layover, walk, 
       </section>
 
       <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-y border-line py-5">
-        {facts.map(([k, v]) => (
+        {facts.map(([k, v, colour]) => (
           <div key={k}>
             <dt className="text-sm text-faint">{k}</dt>
-            <dd>{v}</dd>
+            <dd className={colour}>{v}</dd>
           </div>
         ))}
       </dl>
 
-      <Bars title="By scheduled departure time" first="Leaves" what={what} measure={measure} rows={hours.map(({ h, t }) => ({ name: hourName(h), full: hourSpan(h), t, on: h === hour }))} />
-      <Bars title={hour === null ? "By month" : "By month, all departure times"} first="Month" what={what} measure={measure} rows={months(index).map(([m, y]) => ({ name: monthName(m, y), full: monthName(m, y, true), t: group("m", m) }))} />
-      {!airline && airlines.length > 1 && <Bars title={hour === null ? "By airline" : `By airline, leaving ${hourSpan(hour)}`} first="Airline" what={what} measure={measure} rows={airlines.map(({ code, t }) => ({ name: airlineName(code), full: airlineName(code), t }))} />}
+      <p className="mt-6 flex flex-wrap gap-x-4 gap-y-1 text-xs text-faint">
+        {([["good", `${cuts[0]}% or more`], ["fair", `${cuts[1]} to ${cuts[0] - 1}%`], ["poor", `Under ${cuts[1]}%`]] as const).map(([g, text]) => (
+          <span key={g} className="flex items-center gap-1.5">
+            <span aria-hidden="true" className={`size-2.5 rounded-sm ${LOOK[g].bar}`} />
+            {text}
+          </span>
+        ))}
+      </p>
+
+      <Bars title="By scheduled departure time" first="Leaves" what={what} measure={measure} cuts={cuts} rows={hours.map(({ h, t }) => ({ name: hourName(h), full: hourSpan(h), t, on: h === hour }))} />
+      <Bars title={hour === null ? "By month" : "By month, all departure times"} first="Month" what={what} measure={measure} cuts={cuts} rows={months(index).map(([m, y]) => ({ name: monthName(m, y), full: monthName(m, y, true), t: group("m", m) }))} />
+      {!airline && airlines.length > 1 && <Bars title={hour === null ? "By airline" : `By airline, leaving ${hourSpan(hour)}`} first="Airline" what={what} measure={measure} cuts={cuts} rows={airlines.map(({ code, t }) => ({ name: airlineName(code), full: airlineName(code), t }))} />}
     </>
   );
 }
@@ -322,11 +347,11 @@ function Pick({ label, value, onPick, wide, children }: { label: string; value: 
 }
 
 /** A table whose middle column is a bar. Every number is written out, so nothing depends on seeing or hovering over the bars. */
-function Bars({ title, first, what, rows, measure }: { title: string; first: string; what: string; rows: { name: string; full: string; t: Tally; on?: boolean }[]; measure: (t: Tally) => number }) {
+function Bars({ title, first, what, rows, measure, cuts }: { title: string; first: string; what: string; rows: { name: string; full: string; t: Tally; on?: boolean }[]; measure: (t: Tally) => number; cuts: readonly [number, number] }) {
   const some = rows.map((r) => ({ ...r, n: flights(r.t) })).filter((r) => r.n > 0);
   if (!some.length) return null;
   return (
-    <section className="mt-7">
+    <section className="mt-6">
       <table className="w-full table-fixed text-sm">
         <caption className="mb-2 text-left">
           <span className="text-base font-medium text-prose">{title}</span>
@@ -347,6 +372,7 @@ function Bars({ title, first, what, rows, measure }: { title: string; first: str
         <tbody>
           {some.map(({ name, full, t, n, on }) => {
             const share = measure(t);
+            const look = LOOK[grade(share, cuts)];
             return (
               <tr key={full} className={`h-7 ${on ? "font-semibold" : ""}`}>
                 <th scope="row" aria-label={on ? `${full}, your flight` : full} className={`truncate pr-2 text-left ${on ? "text-prose" : "font-normal text-subtle"}`}>
@@ -355,7 +381,7 @@ function Bars({ title, first, what, rows, measure }: { title: string; first: str
                 <td>
                   <div className="flex items-center gap-2">
                     <div className="min-w-0 flex-1" aria-hidden="true">
-                      <div className={`h-3 rounded-r ${n < FEW ? "bg-bar/45" : on ? "bg-good" : "bg-bar"}`} style={{ width: `${share * 100}%` }} />
+                      <div className={`h-3 rounded-r ${n < FEW ? "bg-faint/40" : on ? look.bar : look.soft}`} style={{ width: `${share * 100}%` }} />
                     </div>
                     <span className="w-10 text-right">{pct(share)}</span>
                   </div>
@@ -366,7 +392,7 @@ function Bars({ title, first, what, rows, measure }: { title: string; first: str
           })}
         </tbody>
       </table>
-      {some.some((r) => r.n < FEW) && <p className="mt-2 text-xs text-faint">Faded bars have fewer than {FEW} flights, so they can swing a lot.</p>}
+      {some.some((r) => r.n < FEW) && <p className="mt-2 text-xs text-faint">Grey bars have fewer than {FEW} flights, so they can swing a lot.</p>}
     </section>
   );
 }
