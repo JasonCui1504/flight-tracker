@@ -5,20 +5,27 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import type { Place, Position } from "@/lib/flight";
+import { drawNames, type Box, type MapNames } from "./mapNames";
 
 type Point = [number, number];
-type World = Record<"land" | "borders" | "states" | "coarse", GeoPermissibleObjects>;
+type World = Record<"land" | "borders" | "provinces" | "lakes" | "coarse", GeoPermissibleObjects> & { names: MapNames };
 type View = { lon: number; lat: number; scale: number; x: number; y: number };
 
 const DEG = 180 / Math.PI;
 const MAX_SCALE = 40_000;
 const graticule = geoGraticule10();
+/** Same sea and land as the Atlas on travel.jascui.com. */
+const SEA = "#0d1a1a";
+const LAND = "#25342c";
 
 let worldPromise: Promise<World> | undefined;
 const loadWorld = () =>
   (worldPromise ??= fetch("/map.json")
-    .then((r) => (r.ok ? (r.json() as Promise<Topology<Record<string, GeometryCollection>>>) : Promise.reject(new Error(`map ${r.status}`))))
-    .then((t) => ({ land: feature(t, t.objects.land), borders: feature(t, t.objects.borders), states: feature(t, t.objects.states), coarse: feature(t, t.objects.coarse) }))
+    .then((r) => (r.ok ? (r.json() as Promise<Topology<Record<string, GeometryCollection>> & { names: MapNames }>) : Promise.reject(new Error(`map ${r.status}`))))
+    .then((t) => {
+      const part = (name: string) => feature(t, t.objects[name]);
+      return { land: part("land"), borders: part("borders"), provinces: part("provinces"), lakes: part("lakes"), coarse: part("coarse"), names: t.names };
+    })
     .catch((e) => {
       worldPromise = undefined;
       throw e;
@@ -111,17 +118,24 @@ export default function RouteMap({ from, to, plane, estimated, label }: { from: 
     c.clearRect(0, 0, w, h);
     c.beginPath();
     path({ type: "Sphere" });
-    c.fillStyle = "#101815";
+    c.fillStyle = SEA;
     c.fill();
-    stroke(graticule, "#17211c", 1);
+    stroke(graticule, "#172624", 1);
     if (world) {
       c.beginPath();
       path(moving.current ? world.coarse : world.land);
-      c.fillStyle = "#22312a";
+      c.fillStyle = LAND;
       c.fill();
       if (!moving.current) {
-        if (v.scale > 300) stroke(world.states, "#34493e", 0.75);
-        stroke(world.borders, "#456053", 0.9);
+        c.strokeStyle = "#3e5147"; // the coast, still the current path
+        c.lineWidth = 0.75;
+        c.stroke();
+        c.beginPath();
+        path(world.lakes);
+        c.fillStyle = SEA;
+        c.fill();
+        if (v.scale > 300) stroke(world.provinces, "#3b5146", 0.75);
+        stroke(world.borders, "#5f7a6c", 0.9);
       }
     }
     stroke({ type: "Sphere" }, "#2a3930", 1);
@@ -139,7 +153,8 @@ export default function RouteMap({ from, to, plane, estimated, label }: { from: 
     }
 
     const visible = (p: Point) => geoDistance(p, [v.lon, v.lat]) < Math.PI / 2;
-    c.font = `600 13px ${getComputedStyle(el).fontFamily}`;
+    const family = getComputedStyle(el).fontFamily;
+    c.font = `600 13px ${family}`;
     c.textBaseline = "middle";
     const dots = ([[a, from, b], [b, to, a]] as const).flatMap(([p, place, other]) => {
       const at = p && visible(p) ? projection(p) : null;
@@ -147,16 +162,45 @@ export default function RouteMap({ from, to, plane, estimated, label }: { from: 
       const o = other && projection(other);
       return [{ at, code: place.code, left: Boolean(o && at[0] < o[0]) }];
     });
-    for (const { at, code, left } of dots) {
-      c.beginPath();
-      c.arc(at[0], at[1], 4.5, 0, 7);
-      c.fillStyle = "#deeade";
-      c.fill();
-      // Labels sit on the outer side of the route, unless that runs off the edge.
+    // Airport labels sit on the outer side of the route, unless that runs off the edge.
+    const stops = dots.map(({ at, code, left }) => {
       const width = c.measureText(code).width;
       let x = left ? at[0] - 11 - width : at[0] + 11;
       if (x < 6) x = at[0] + 11;
       if (x + width > w - 6) x = at[0] - 11 - width;
+      return { at, code, x, width };
+    });
+
+    // Place names go under all of that, and keep out of its way.
+    if (world) {
+      const taken: Box[] = stops.flatMap(({ at, x, width }): Box[] => [
+        [at[0] - 12, at[1] - 12, at[0] + 12, at[1] + 12],
+        [x - 4, at[1] - 10, x + width + 4, at[1] + 10],
+      ]);
+      // Under the zoom buttons, or the panel's rounded top on a phone.
+      taken.push(window.innerWidth >= 1024 ? [w - 130, h - 72, w, h] : [0, h - 18, w, h]);
+      const line: Box[] = [];
+      if (a && b) {
+        const legs: [Point, Point][] = here ? [[a, here], [here, b]] : [[a, b]];
+        for (const [p, q] of legs) {
+          for (let i = 0; i <= 64; i++) {
+            const g = geoInterpolate(p, q)(i / 64);
+            const on = visible(g) ? projection(g) : null;
+            if (on) line.push([on[0] - 5, on[1] - 5, on[0] + 5, on[1] + 5]);
+          }
+        }
+      }
+      const craft = here && visible(here) ? projection(here) : null;
+      if (craft) taken.push([craft[0] - 17, craft[1] - 17, craft[0] + 17, craft[1] + 17]);
+      drawNames(c, world.names, { project: (p) => (geoDistance(p, [v.lon, v.lat]) < 1.15 ? projection(p) : null), scale: v.scale, w, h, family, taken, line });
+    }
+
+    c.font = `600 13px ${family}`;
+    for (const { at, code, x } of stops) {
+      c.beginPath();
+      c.arc(at[0], at[1], 4.5, 0, 7);
+      c.fillStyle = "#deeade";
+      c.fill();
       c.lineWidth = 4;
       c.lineJoin = "round";
       c.strokeStyle = "#0d1110";
