@@ -84,11 +84,18 @@ test("the likeliest flight is picked", () => {
     fromAero(aero({ fa_flight_id: id, scheduled_out: out, estimated_out: out, scheduled_in: inn, estimated_in: inn, ...over }));
   const landed = day("landed", "2026-01-10T06:00:00Z", "2026-01-10T10:00:00Z", { actual_in: "2026-01-10T10:00:00Z" });
   const next = day("next", "2026-01-11T06:00:00Z", "2026-01-11T10:00:00Z");
-  const flying = day("flying", "2026-01-09T06:00:00Z", "2026-01-09T10:00:00Z", { actual_off: "2026-01-09T06:10:00Z" });
-  assert.equal(pickFlight([next, landed], at("2026-01-10T11:00:00Z"))?.id, "landed");
-  assert.equal(pickFlight([next, landed], at("2026-01-11T03:00:00Z"))?.id, "next");
-  assert.equal(pickFlight([next, landed, flying], at("2026-01-10T11:00:00Z"))?.id, "flying");
+  const flying = day("flying", "2026-01-10T05:00:00Z", "2026-01-10T14:00:00Z", { actual_off: "2026-01-10T05:10:00Z" });
+  assert.equal(pickFlight([next, landed], at("2026-01-10T11:00:00Z"))?.id, "landed WSSS");
+  assert.equal(pickFlight([next, landed], at("2026-01-11T03:00:00Z"))?.id, "next WSSS");
+  assert.equal(pickFlight([next, landed, flying], at("2026-01-10T11:00:00Z"))?.id, "flying WSSS");
   assert.equal(pickFlight([], 0), null);
+});
+
+test("a flight whose landing was never reported isn't picked over today's", () => {
+  const lost = fromAero(aero({ fa_flight_id: "lost", actual_out: "2026-01-10T07:35:00Z", actual_off: "2026-01-10T07:50:00Z" }));
+  const today = fromAero(aero({ fa_flight_id: "today", scheduled_out: "2026-01-12T06:55:00Z", estimated_out: "2026-01-12T06:55:00Z", scheduled_in: "2026-01-12T23:35:00Z", estimated_in: "2026-01-12T23:35:00Z" }));
+  assert.equal(pickFlight([today, lost], at("2026-01-10T20:00:00Z")), lost);
+  assert.equal(pickFlight([today, lost], at("2026-01-12T05:00:00Z")), today);
 });
 
 test("quiet flights are asked about less often", () => {

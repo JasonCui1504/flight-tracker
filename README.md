@@ -8,9 +8,8 @@ Type a flight number and see its date, departure and arrival times, delays, term
 | --- | --- | --- |
 | Times, delays, gates, baggage claim | [FlightAware AeroAPI](https://www.flightaware.com/commercial/aeroapi/) | Billed per lookup, with a free monthly allowance. Check their page for current prices. |
 | Where the plane is | [adsb.fi](https://adsb.fi), then [adsb.lol](https://adsb.lol) | Free, personal use |
-| Usual route, before unlocking | [adsbdb](https://www.adsbdb.com) | Free |
 
-Each FlightAware lookup is paid for by the site's owner, so times and gates only show on devices where the access code has been entered. Everyone else sees the route and the live position.
+Each FlightAware lookup is paid for by the site's owner, so times and gates only show on devices where the access code has been entered. Everyone else sees only the live position.
 
 FlightAware covers recent flights and those up to about two days ahead. Gates appear when the airline posts them, often only a few hours before departure.
 
@@ -19,7 +18,7 @@ FlightAware covers recent flights and those up to about two days ahead. Gates ap
 FlightAware's Personal plan has $5 of free use a month but no spending cap of its own, so the site has one (`lib/budget.ts`):
 
 - Before every paid lookup it asks FlightAware what the account has used this month, across all its keys. Asking is free.
-- At **$4.50** it stops looking up times and gates until next month. The route, map and live position are free and keep working. The last 50 cents is a cushion, because FlightAware's figure can be 10 minutes behind.
+- At **$4.50** it stops looking up times and gates until next month. The map and live position are free and keep working. The last 50 cents is a cushion, because FlightAware's figure can be 10 minutes behind.
 - If it can't read the figure, it doesn't spend.
 - The bottom of the page shows what's been used.
 

@@ -34,9 +34,9 @@ const loadWorld = () =>
 const point = (p: { lat: number | null; lon: number | null } | null): Point | null => (p?.lat != null && p.lon != null ? [p.lon, p.lat] : null);
 
 /** The view that frames the route, looking from a little off to the side so long routes read as arcs. */
-function frame(from: Point | null, to: Point | null, w: number, h: number): View {
+function frame(from: Point | null, to: Point | null, plane: Point | null, w: number, h: number): View {
   const globe = Math.min(w, h) * 0.46;
-  const only = from ?? to;
+  const only = from ?? to ?? plane;
   if (!only) return { lon: -40, lat: 28, scale: globe, x: w / 2, y: h / 2 };
   if (!from || !to || geoDistance(from, to) < 1e-4) return { lon: only[0], lat: only[1], scale: globe * 6, x: w / 2, y: h / 2 };
 
@@ -91,7 +91,7 @@ export default function RouteMap({ from, to, plane, estimated, label }: { from: 
     }
     const a = point(from);
     const b = point(to);
-    if (!view.current || !moved.current) view.current = frame(a, b, w, h);
+    if (!view.current || !moved.current) view.current = frame(a, b, point(plane), w, h);
     const v = view.current;
 
     const projection = geoOrthographic()

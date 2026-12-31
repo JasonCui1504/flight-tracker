@@ -68,9 +68,10 @@ export function fromAero(f: AeroFlight): Flight {
             ? "taxiing"
             : "scheduled";
   return {
-    id: f.fa_flight_id,
+    id: [f.fa_flight_id, f.destination?.code].join(" "), // a diverted flight comes twice, under one id
     ident: f.ident_iata ?? f.ident,
     airline: airlineByCode(f.operator ?? "")?.name ?? "",
+    operatedAs: null,
     callsign: f.atc_ident ?? f.ident_icao ?? f.ident,
     aircraft: f.aircraft_type ?? null,
     phase,
@@ -85,62 +86,28 @@ export function fromAero(f: AeroFlight): Flight {
   };
 }
 
-/** Recent flights with this number and those up to about two days ahead (one page: one billed query). */
-export async function aeroFlights(icao: string, key: string): Promise<Flight[]> {
-  const r = await get(`https://aeroapi.flightaware.com/aeroapi/flights/${encodeURIComponent(icao)}?max_pages=1`, { "x-apikey": key });
+/**
+ * Flights with this number from the past two days to two days ahead. Billed per
+ * 15 flights; only a number flown more than about four times a day needs a
+ * second page. Without ident_type, FlightAware may take the number for an
+ * aircraft's registration.
+ */
+export async function aeroFlights(q: Pick<Query, "ident" | "icao" | "airline">, key: string, now = Date.now()): Promise<Flight[]> {
+  const start = new Date(now - 48 * 3_600_000).toISOString().slice(0, 19) + "Z";
+  const r = await get(`https://aeroapi.flightaware.com/aeroapi/flights/${encodeURIComponent(q.icao)}?ident_type=designator&start=${start}&max_pages=2`, { "x-apikey": key });
   if (r.status === 404) return [];
   if (r.status === 429) throw new SourceError("FlightAware is getting too many requests. Try again in a minute.");
   if (r.status === 401 || r.status === 403) throw new SourceError("FlightAware turned down the site's API key.");
   if (!r.ok) throw new SourceError("FlightAware isn't answering right now. Try again shortly.");
   const { flights = [] } = (await r.json()) as { flights?: AeroFlight[] };
-  return flights.filter((f) => !f.position_only && f.origin).map(fromAero);
-}
-
-// ─── adsbdb: a flight number's usual route, free, no times ──────────────────
-
-type DbAirport = { iata_code: string; icao_code: string; municipality: string; name: string; latitude: number; longitude: number };
-
-function dbPlace(a: DbAirport): Place {
-  const known = airport(a.iata_code) ?? airport(a.icao_code);
-  return {
-    code: a.iata_code || a.icao_code,
-    city: known?.city || a.municipality,
-    name: a.name,
-    lat: a.latitude,
-    lon: a.longitude,
-    tz: known?.tz ?? "UTC",
-    terminal: null,
-    gate: null,
-  };
-}
-
-export async function usualRoute(q: Query): Promise<Flight[]> {
-  const r = await get(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(q.icao)}`);
-  if (r.status === 404 || r.status === 400) return []; // unknown, or not a callsign it accepts
-  if (!r.ok) throw new SourceError("Couldn't look that flight up right now. Try again shortly.");
-  const { response } = (await r.json()) as {
-    response?: { flightroute?: { callsign_icao?: string | null; airline?: { name?: string } | null; origin: DbAirport; destination: DbAirport } };
-  };
-  const route = response?.flightroute;
-  if (!route) return [];
-  return [
-    {
-      id: `route-${q.icao}`,
-      ident: q.ident,
-      airline: q.airline?.name ?? route.airline?.name ?? "",
-      callsign: route.callsign_icao ?? q.icao,
-      aircraft: null,
-      phase: "unknown",
-      diverted: false,
-      from: dbPlace(route.origin),
-      to: dbPlace(route.destination),
-      out: noMoment,
-      off: noMoment,
-      on: noMoment,
-      in: noMoment,
-      baggage: null,
-    },
-  ];
+  return flights
+    .filter((f) => !f.position_only && f.origin)
+    .map((f) => {
+      const flight = fromAero(f);
+      if ([f.ident, f.ident_icao, f.ident_iata].some((x) => x === q.icao || x === q.ident)) return { ...flight, ident: q.ident };
+      // Sold under this number, flown under another: keep the number that was asked for.
+      return { ...flight, ident: q.ident, airline: q.airline?.name ?? "", operatedAs: [flight.ident, flight.airline].filter(Boolean).join(" ") };
+    });
 }
 
 // ─── ADS-B receivers: where the plane is this second, free ──────────────────
@@ -184,4 +151,32 @@ export async function livePosition(callsign: string): Promise<Position | null> {
   }
   if (missed) throw new SourceError("Live positions aren't available right now.");
   return null;
+}
+
+/**
+ * What can be told without FlightAware: that the plane is in the air, and where.
+ * No route: the free lists of routes by flight number are too often out of date,
+ * and the wrong route can look right on the map.
+ */
+export async function freeDetails(q: Query): Promise<Flight[]> {
+  if (!(await livePosition(q.icao))) return [];
+  return [
+    {
+      id: `free-${q.icao}`,
+      ident: q.ident,
+      airline: q.airline?.name ?? "",
+      operatedAs: null,
+      callsign: q.icao,
+      aircraft: null,
+      phase: "unknown",
+      diverted: false,
+      from: null,
+      to: null,
+      out: noMoment,
+      off: noMoment,
+      on: noMoment,
+      in: noMoment,
+      baggage: null,
+    },
+  ];
 }

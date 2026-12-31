@@ -20,6 +20,8 @@ export type Flight = {
   id: string;
   ident: string;
   airline: string;
+  /** The number it really flies under, when that's another airline's (a regional partner or codeshare). */
+  operatedAs: string | null;
   /** What the crew broadcasts, for finding the aircraft on ADS-B. */
   callsign: string;
   aircraft: string | null;
@@ -37,7 +39,7 @@ export type Flight = {
 
 export type FlightReply = {
   flights: Flight[];
-  /** "full": times and gates from FlightAware. "basic": just the route, from free sources. */
+  /** "full": times and gates from FlightAware. "basic": just the live position, from free sources. */
   level: "full" | "basic";
   /** Full details exist but need the access code. */
   locked: boolean;
@@ -68,12 +70,17 @@ export function delayMinutes(m: Moment): number | null {
   return Number.isFinite(d) ? Math.round(d) : null;
 }
 
-/** The flight someone most likely means: the one in progress, or the closest to now before or after. */
+/**
+ * The flight someone most likely means: the one in progress, or the closest to
+ * now before or after. Now and then a landing is never reported, so a flight
+ * only counts as in progress until a few hours after it was due.
+ */
 export function pickFlight(flights: Flight[], now: number): Flight | null {
   const distance = (f: Flight) => {
-    if (f.phase === "air" || f.phase === "taxiing") return -1;
     const start = ms(departure(f).latest);
     const end = ms(arrival(f).latest);
+    if ((f.phase === "air" || f.phase === "taxiing") && !(now > end + 3 * HOUR)) return -1;
+    if (f.phase === "cancelled" && now < end) return Math.abs(start - now) + HOUR; // a replacement flight comes first
     if (now < start) return start - now;
     if (now > end) return now - end;
     return Number.isFinite(start) ? 0 : Infinity;
@@ -90,6 +97,7 @@ export function refreshDelay(f: Flight, now: number): number {
   if (f.phase === "cancelled" || f.phase === "unknown") return Infinity;
   if (f.phase === "arrived") return now - ms(f.in.latest) < HOUR ? 15 * MIN : Infinity; // baggage claim
   if (f.phase === "landed") return now - ms(f.on.latest) < HOUR ? 5 * MIN : Infinity;
+  if ((f.phase === "air" || f.phase === "taxiing") && now > ms(arrival(f).latest) + 3 * HOUR) return Infinity; // its landing was never reported
   if (f.phase === "air") return ms(f.on.latest) - now > HOUR ? 30 * MIN : 10 * MIN;
   if (f.phase === "taxiing") return 10 * MIN;
   const left = ms(departure(f).latest) - now;

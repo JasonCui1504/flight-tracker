@@ -147,7 +147,7 @@ export default function Tracker() {
     else window.history.pushState(null, "", `?f=${encodeURIComponent(f)}`);
   };
 
-  const label = flight ? `Map of ${flight.ident} from ${flight.from?.city || flight.from?.code} to ${flight.to?.city || flight.to?.code}` : "Map of the world";
+  const label = flight ? `Map of ${flight.ident}${flight.from && flight.to ? ` from ${flight.from.city || flight.from.code} to ${flight.to.city || flight.to.code}` : ""}` : "Map of the world";
 
   return (
     <main className="lg:grid lg:h-dvh lg:grid-cols-[26rem_minmax(0,1fr)]">
@@ -170,7 +170,7 @@ export default function Tracker() {
         )}
         {data && !flight && (
           <p className="mt-6 text-subtle">
-            {data.level === "full" ? `No flights numbered ${number} from the past few days or the next two.` : `No known route for ${number}. Check the number and try again.`}
+            {data.level === "full" ? `No flights numbered ${number} from the past two days or the next two. Check the number and try again.` : `Can't find ${number} in the air right now.${data.locked ? " Unlock to see its schedule." : ""}`}
           </p>
         )}
 
@@ -196,12 +196,12 @@ export default function Tracker() {
           />
         )}
         {data && flight && data.level === "basic" && !data.locked && !data.paused && (
-          <p className="mt-6 border-t border-line pt-4 text-sm text-faint">Times, delays and gates aren&apos;t set up on this site yet.</p>
+          <p className="mt-6 border-t border-line pt-4 text-sm text-faint">The schedule, delays and gates aren&apos;t set up on this site yet.</p>
         )}
 
         <footer className="mt-8 text-xs leading-relaxed text-faint lg:mt-auto lg:pt-8">
           {data && data.level === "full" && <>Updated {span(now - data.at) === "0 min" ? "just now" : `${span(now - data.at)} ago`}. </>}
-          {data?.level === "full" ? <>Flight data from <Out href="https://www.flightaware.com">FlightAware</Out>. </> : <>Routes from <Out href="https://www.adsbdb.com">adsbdb</Out>. </>}
+          {data?.level === "full" && <>Flight data from <Out href="https://www.flightaware.com">FlightAware</Out>. </>}
           {data?.spending && (
             <>
               FlightAware use this month: ${data.spending.used.toFixed(2)}. Lookups stop at ${data.spending.limit.toFixed(2)}.{" "}
@@ -264,7 +264,7 @@ function Unlock({ wrong, onCode }: { wrong: boolean; onCode: (code: string) => P
   return (
     <form onSubmit={submit} className="mt-6 border-t border-line pt-5">
       <label htmlFor="code" className="text-sm text-subtle">
-        Enter the access code to see times, delays and gates. This device will remember it.
+        Enter the access code to see the route, times, delays and gates. This device will remember it.
       </label>
       <div className="mt-3 flex gap-2">
         <input id="code" type="password" autoComplete="current-password" value={text} onChange={(e) => setText(e.target.value)} className={field} />
@@ -288,8 +288,10 @@ function Dates({ flights, flight, now, onPick }: { flights: Flight[]; flight: Fl
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const routes = new Set(options.map(({ f }) => `${f.from?.code}${f.to?.code}`));
   return (
+    <>
+    {routes.size > 1 && <p className="mt-4 text-sm text-late">This number is used for more than one flight. Check that yours is picked.</p>}
     <label className="mt-4 flex items-center gap-3 text-sm text-subtle">
-      Date
+      {routes.size > 1 ? "Flight" : "Date"}
       <select value={flight.id} onChange={(e) => onPick(e.target.value)} className="h-11 min-w-0 flex-1 cursor-pointer rounded-lg border border-line bg-surface px-3 text-base text-prose">
         {options.map(({ f, at }) => (
           <option key={f.id} value={f.id}>
@@ -299,6 +301,7 @@ function Dates({ flights, flight, now, onPick }: { flights: Flight[]; flight: Fl
         ))}
       </select>
     </label>
+    </>
   );
 }
 
@@ -362,6 +365,7 @@ function Details({ flight: f, now, heard, guessed, looked, failed }: { flight: F
       <p className="text-subtle">
         <span className="font-semibold text-prose">{f.ident}</span>
         {f.airline && ` ${f.airline}`}
+        {f.operatedAs && `, flown as ${f.operatedAs}`}
         {day && f.from && ` · ${longDate(day, f.from.tz)}`}
       </p>
       <div aria-live="polite">
@@ -370,7 +374,7 @@ function Details({ flight: f, now, heard, guessed, looked, failed }: { flight: F
         {f.diverted && <p className="mt-1 text-late">Diverted from its planned destination</p>}
       </div>
 
-      <div className="mt-6 border-t border-line">
+      <div className={`mt-6 border-line ${f.from || f.to ? "border-t" : ""}`}>
         <Stop place={f.from} moment={dep} verb="Departs" done="Departed" cancelled={f.phase === "cancelled"} />
         <Stop place={f.to} moment={arr} verb="Arrives" done="Arrived" shift={shift} baggage={f.baggage} cancelled={f.phase === "cancelled"} />
       </div>
@@ -385,6 +389,7 @@ function Details({ flight: f, now, heard, guessed, looked, failed }: { flight: F
           ))}
         </dl>
       )}
+      {f.phase === "unknown" && !f.from && heard && <p className="mt-5 text-sm text-faint">Without FlightAware there&apos;s no reliable way to tell its route.</p>}
       {guessed && <p className="mt-5 text-sm text-faint">There&apos;s no live signal from this plane right now, so its place on the map is estimated from the schedule.</p>}
     </div>
   );

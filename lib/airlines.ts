@@ -4,6 +4,7 @@
 const LIST = `
 AAL AA American
 AAR OZ Asiana
+AAY G4 Allegiant
 ACA AC Air Canada
 AEA UX Air Europa
 AFR AF Air France
@@ -12,6 +13,7 @@ AMX AM Aeromexico
 ANA NH ANA
 ANZ NZ Air New Zealand
 ASA AS Alaska
+ASH YV Mesa
 AUA OS Austrian
 AVA AV Avianca
 AZU AD Azul
@@ -27,9 +29,11 @@ CSN CZ China Southern
 CSZ ZH Shenzhen Airlines
 DAL DL Delta
 DLH LH Lufthansa
+EDV 9E Endeavor
 EIN EI Aer Lingus
 EJU EC easyJet Europe
 ELY LY El Al
+ENY MQ Envoy
 ETD EY Etihad
 ETH ET Ethiopian
 EVA BR EVA Air
@@ -48,7 +52,9 @@ IGO 6E IndiGo
 ITY AZ ITA Airways
 JAL JL Japan Airlines
 JBU B6 JetBlue
+JIA OH PSA
 JST JQ Jetstar
+JZA QK Jazz
 KAL KE Korean Air
 KLM KL KLM
 KQA KQ Kenya Airways
@@ -60,17 +66,21 @@ MXY MX Breeze
 NAX DY Norwegian
 NKS NK Spirit
 PAL PR Philippine Airlines
+PDT PT Piedmont
 PIA PK Pakistan International
 POE PD Porter
 QFA QF Qantas
 QTR QR Qatar Airways
+QXE QX Horizon
 RAM AT Royal Air Maroc
 RJA RJ Royal Jordanian
+RPA YX Republic
 RYR FR Ryanair
 SAA SA South African
 SAS SK SAS
 SCX SY Sun Country
 SIA SQ Singapore Airlines
+SKW OO SkyWest
 SVA SV Saudia
 SWA WN Southwest
 SWR LX Swiss
