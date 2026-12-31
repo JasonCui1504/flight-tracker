@@ -2,10 +2,11 @@
 // spending cap of its own, so the site asks what the account has used (which is
 // free) before every paid lookup, and stops at STOP_AT.
 //
-// Why $4 when $5 is free: FlightAware's figure can be 10 minutes old. The
+// Why $4.50 when $5 is free: FlightAware's figure can be 10 minutes old. The
 // Personal plan allows 10 lookups a minute at $0.005 each, $0.05 a minute, so
-// the last dollar covers 20 minutes of the fastest possible use.
-export const STOP_AT = 4;
+// the last 50 cents covers those 10 minutes at the fastest possible use. Don't
+// raise it further.
+export const STOP_AT = 4.5;
 
 /** Paid lookups are off: the allowance is nearly used, or we couldn't tell. Its message can be shown to the visitor. */
 export class PausedError extends Error {}

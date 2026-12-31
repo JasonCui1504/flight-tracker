@@ -19,7 +19,7 @@ FlightAware covers recent flights and those up to about two days ahead. Gates ap
 FlightAware's Personal plan has $5 of free use a month but no spending cap of its own, so the site has one (`lib/budget.ts`):
 
 - Before every paid lookup it asks FlightAware what the account has used this month, across all its keys. Asking is free.
-- At **$4** it stops looking up times and gates until next month. The route, map and live position are free and keep working. The last dollar is a cushion, because FlightAware's figure can be 10 minutes behind.
+- At **$4.50** it stops looking up times and gates until next month. The route, map and live position are free and keep working. The last 50 cents is a cushion, because FlightAware's figure can be 10 minutes behind.
 - If it can't read the figure, it doesn't spend.
 - The bottom of the page shows what's been used.
 
