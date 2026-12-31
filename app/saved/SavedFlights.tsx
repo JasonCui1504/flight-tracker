@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { arrival, delayMinutes, departure, type Flight } from "@/lib/flight";
 import { span, time } from "@/lib/format";
 import { upcoming, type Saved, type SavedReply } from "@/lib/saved";
@@ -67,11 +67,14 @@ export default function SavedFlights() {
     };
   }, [load]);
 
-  const next = data?.flights.find((s) => s.flight && s.flight.phase !== "arrived" && s.flight.phase !== "cancelled")?.flight ?? null;
+  // Every flight still to come is on the map, the next one brightest.
+  const coming = useMemo(() => (data?.flights ?? []).flatMap(({ flight: f }) => (f && f.phase !== "arrived" && f.phase !== "cancelled" ? [f] : [])), [data]);
+  const next = coming[0] ?? null;
+  const others = useMemo(() => coming.slice(1), [coming]);
   const locked = trouble?.status === 401;
 
   return (
-    <Shell here="/saved" map={<RouteMap key={next?.id ?? "none"} from={next?.from ?? null} to={next?.to ?? null} plane={null} estimated={false} track={null} label={next ? `Map of ${next.ident}, your next flight` : "Map of the world"} />}>
+    <Shell here="/saved" map={<RouteMap key={coming.map((f) => `${f.from?.code}-${f.to?.code}`).join()} from={next?.from ?? null} to={next?.to ?? null} plane={null} estimated={false} track={null} others={others} label={next ? `Map of your upcoming flights: ${coming.map((f) => `${f.from?.code} to ${f.to?.code}`).join(", ")}` : "Map of the world"} />}>
       <h1 className="sr-only">My flights</h1>
       {!data && !trouble && <p className="mt-2 text-faint">Loading your flights…</p>}
       {trouble && !locked && (

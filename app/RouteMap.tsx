@@ -10,8 +10,10 @@ import { drawNames, type Box, type MapNames } from "./mapNames";
 
 type Point = [number, number];
 type World = Record<"land" | "borders" | "provinces" | "lakes" | "coarse", GeoPermissibleObjects> & { names: MapNames };
+export type Route = { from: Place | null; to: Place | null };
 type View = { lon: number; lat: number; scale: number; x: number; y: number };
 
+const NONE: Route[] = [];
 const DEG = 180 / Math.PI;
 const MAX_SCALE = 40_000;
 const graticule = geoGraticule10();
@@ -35,7 +37,7 @@ const loadWorld = () =>
 const point = (p: { lat: number | null; lon: number | null } | null): Point | null => (p?.lat != null && p.lon != null ? [p.lon, p.lat] : null);
 
 /** The view that frames the route, looking from a little off to the side so long routes read as arcs. */
-function frame(from: Point | null, to: Point | null, plane: Point | null, w: number, h: number): View {
+function frame(from: Point | null, to: Point | null, plane: Point | null, w: number, h: number, most?: number): View {
   const globe = Math.min(w, h) * 0.46;
   const only = from ?? to ?? plane;
   if (!only) return { lon: -40, lat: 28, scale: globe, x: w / 2, y: h / 2 };
@@ -45,18 +47,40 @@ function frame(from: Point | null, to: Point | null, plane: Point | null, w: num
   const tilt = geoDistance(from, to) * DEG * 0.25;
   const lat = Math.max(-75, Math.min(75, midLat - (midLat >= 0 ? tilt : -tilt)));
   const p = geoOrthographic().rotate([-lon, -lat]).scale(1).translate([0, 0]).clipAngle(null as unknown as number);
-  const along = Array.from({ length: 21 }, (_, i) => p(geoInterpolate(from, to)(i / 20))!);
-  const xs = along.map((c) => c[0]);
-  const ys = along.map((c) => c[1]);
+  return fit(between(from, to, 20).map((c) => p(c)!), lon, lat, w, h, most);
+}
+
+const between = (p: Point, q: Point, steps: number): Point[] => {
+  const along = geoInterpolate(p, q);
+  return Array.from({ length: steps + 1 }, (_, i) => along(i / steps));
+};
+
+/** The view that fits several routes at once. */
+function frameAll(routes: [Point, Point][], w: number, h: number): View {
+  const points = routes.flatMap(([p, q]) => between(p, q, 20));
+  // The middle of their spread, as seen from the average direction.
+  const sum = points.reduce((s, [lon, lat]) => [s[0] + Math.cos(lat / DEG) * Math.cos(lon / DEG), s[1] + Math.cos(lat / DEG) * Math.sin(lon / DEG), s[2] + Math.sin(lat / DEG)], [0, 0, 0]);
+  const lon = Math.atan2(sum[1], sum[0]) * DEG;
+  const lat = Math.max(-75, Math.min(75, Math.atan2(sum[2], Math.hypot(sum[0], sum[1])) * DEG));
+  // Too far apart to see together: the whole globe, turned to the first of them.
+  if (points.some((p) => geoDistance(p, [lon, lat]) > 1.4)) return frame(...routes[0], null, w, h, Math.min(w, h) * 0.46);
+  const p = geoOrthographic().rotate([-lon, -lat]).scale(1).translate([0, 0]);
+  return fit(points.map((c) => p(c)!), lon, lat, w, h);
+}
+
+/** Scales and places the globe so that these points (at scale 1) fill the map. */
+function fit(points: Point[], lon: number, lat: number, w: number, h: number, most = 9000): View {
+  const xs = points.map((c) => c[0]);
+  const ys = points.map((c) => c[1]);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   const padX = Math.min(70, w * 0.16);
   const padY = Math.min(80, h * 0.2);
-  const scale = Math.min((w - 2 * padX) / Math.max(x1 - x0, 1e-3), (h - 2 * padY) / Math.max(y1 - y0, 1e-3), 9000);
+  const scale = Math.min((w - 2 * padX) / Math.max(x1 - x0, 1e-3), (h - 2 * padY) / Math.max(y1 - y0, 1e-3), most);
   return { lon, lat, scale, x: w / 2 - ((x0 + x1) / 2) * scale, y: h / 2 - ((y0 + y1) / 2) * scale };
 }
 
 /** Give it a `key` per route: a new route is framed afresh, while a moving plane leaves the view alone. */
-export default function RouteMap({ from, to, plane, estimated, track, label }: { from: Place | null; to: Place | null; plane: Position | null; estimated: boolean; /** Where it was heard, a list per unbroken stretch. */ track: LonLat[][] | null; label: string }) {
+export default function RouteMap({ from, to, plane, estimated, track, others = NONE, label }: { from: Place | null; to: Place | null; plane: Position | null; estimated: boolean; /** Where it was heard, a list per unbroken stretch. */ track: LonLat[][] | null; /** More routes to show, less brightly. Keep the same array between renders. */ others?: Route[]; label: string }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<View | null>(null);
@@ -92,7 +116,14 @@ export default function RouteMap({ from, to, plane, estimated, track, label }: {
     }
     const a = point(from);
     const b = point(to);
-    if (!view.current || !moved.current) view.current = frame(a ?? track?.[0]?.[0] ?? null, b ?? point(plane), point(plane), w, h);
+    const more = others.flatMap((r): { route: Route; ends: [Point, Point] }[] => {
+      const [p, q] = [point(r.from), point(r.to)];
+      return p && q ? [{ route: r, ends: [p, q] }] : [];
+    });
+    if (view.current && moved.current) {
+      // Left where it was put.
+    } else if (more.length) view.current = frameAll([...(a && b ? [[a, b] as [Point, Point]] : []), ...more.map((m) => m.ends)], w, h);
+    else view.current = frame(a ?? track?.[0]?.[0] ?? null, b ?? point(plane), point(plane), w, h);
     const v = view.current;
 
     const projection = geoOrthographic()
@@ -141,7 +172,7 @@ export default function RouteMap({ from, to, plane, estimated, track, label }: {
     }
     stroke({ type: "Sphere" }, "#2a3930", 1);
 
-    const line = (p: Point, q: Point): GeoPermissibleObjects => ({ type: "LineString", coordinates: Array.from({ length: 65 }, (_, i) => geoInterpolate(p, q)(i / 64)) });
+    const line = (p: Point, q: Point): GeoPermissibleObjects => ({ type: "LineString", coordinates: between(p, q, 64) });
     const here = point(plane);
     c.lineCap = "round";
     // What's drawn, also kept clear of place names: the path flown, or else the direct way.
@@ -155,6 +186,10 @@ export default function RouteMap({ from, to, plane, estimated, track, label }: {
       legs.push([p, q]);
       stroke(line(p, q), "#7fd49a", 2, [2, 6]);
     };
+    for (const { ends } of more) {
+      legs.push(ends);
+      stroke(line(...ends), "#5f9a78", 1.75);
+    }
     if (here && b) {
       legs.push([here, b]);
       stroke(line(here, b), "#8aa498", 2, [2, 6]);
@@ -175,36 +210,49 @@ export default function RouteMap({ from, to, plane, estimated, track, label }: {
     const family = getComputedStyle(el).fontFamily;
     c.font = `600 13px ${family}`;
     c.textBaseline = "middle";
-    const dots = ([[a, from, b], [b, to, a]] as const).flatMap(([p, place, other]) => {
+    const ends = [[a, from, b] as const, [b, to, a] as const, ...more.flatMap(({ route, ends: [p, q] }) => [[p, route.from, q] as const, [q, route.to, p] as const])];
+    const named = new Set<string>();
+    const dots = ends.flatMap(([p, place, other]) => {
       const at = p && visible(p) ? projection(p) : null;
-      if (!at || !place) return [];
+      if (!at || !place || named.has(place.code)) return []; // several routes can share an airport
+      named.add(place.code);
       const o = other && projection(other);
       return [{ at, code: place.code, left: Boolean(o && at[0] < o[0]) }];
     });
-    // Airport labels sit on the outer side of the route, unless that runs off the edge.
+    // Airport labels sit on the outer side of the route, unless that runs off the
+    // edge or into another airport; then on the other side, above or below.
+    const labels: Box[] = [];
     const stops = dots.map(({ at, code, left }) => {
       const width = c.measureText(code).width;
-      let x = left ? at[0] - 11 - width : at[0] + 11;
-      if (x < 6) x = at[0] + 11;
-      if (x + width > w - 6) x = at[0] - 11 - width;
-      return { at, code, x, width };
+      const sides = [at[0] - 11 - width, at[0] + 11];
+      if (!left) sides.reverse();
+      const spots = [...sides.map((x) => ({ x, y: at[1] })), ...[-17, 17].map((up) => ({ x: at[0] - width / 2, y: at[1] + up }))];
+      const area = (s: { x: number; y: number }): Box => [s.x - 3, s.y - 8, s.x + width + 3, s.y + 8];
+      const inside = spots.filter((s) => s.x >= 6 && s.x + width <= w - 6);
+      const clear = inside.find((s) => {
+        const [x0, y0, x1, y1] = area(s);
+        return !labels.some((l) => x0 < l[2] && x1 > l[0] && y0 < l[3] && y1 > l[1]) && !dots.some((d) => d.at !== at && d.at[0] > x0 - 5 && d.at[0] < x1 + 5 && d.at[1] > y0 - 5 && d.at[1] < y1 + 5);
+      });
+      const { x, y } = clear ?? inside[0] ?? spots[0];
+      labels.push(area({ x, y }));
+      return { at, code, x, y, width };
     });
 
     // Place names go under all of that, and keep out of its way.
     if (world) {
-      const taken: Box[] = stops.flatMap(({ at, x, width }): Box[] => [
+      const taken: Box[] = stops.flatMap(({ at, x, y, width }): Box[] => [
         [at[0] - 12, at[1] - 12, at[0] + 12, at[1] + 12],
-        [x - 4, at[1] - 10, x + width + 4, at[1] + 10],
+        [x - 4, y - 10, x + width + 4, y + 10],
       ]);
       // Under the zoom buttons, or the panel's rounded top on a phone.
       taken.push(window.innerWidth >= 1024 ? [w - 130, h - 72, w, h] : [0, h - 18, w, h]);
       const line: Box[] = [];
       for (const points of legs) {
         for (let k = 1; k < points.length; k++) {
-          const between = geoInterpolate(points[k - 1], points[k]);
+          const along = geoInterpolate(points[k - 1], points[k]);
           const steps = Math.min(64, Math.max(1, Math.ceil((geoDistance(points[k - 1], points[k]) * v.scale) / 9)));
           for (let i = 0; i <= steps; i++) {
-            const g = between(i / steps);
+            const g = along(i / steps);
             const on = visible(g) ? projection(g) : null;
             if (on) line.push([on[0] - 5, on[1] - 5, on[0] + 5, on[1] + 5]);
           }
@@ -216,7 +264,7 @@ export default function RouteMap({ from, to, plane, estimated, track, label }: {
     }
 
     c.font = `600 13px ${family}`;
-    for (const { at, code, x } of stops) {
+    for (const { at, code, x, y } of stops) {
       c.beginPath();
       c.arc(at[0], at[1], 4.5, 0, 7);
       c.fillStyle = "#deeade";
@@ -224,8 +272,8 @@ export default function RouteMap({ from, to, plane, estimated, track, label }: {
       c.lineWidth = 4;
       c.lineJoin = "round";
       c.strokeStyle = "#0d1110";
-      c.strokeText(code, x, at[1]);
-      c.fillText(code, x, at[1]);
+      c.strokeText(code, x, y);
+      c.fillText(code, x, y);
     }
 
     const at = here && visible(here) ? projection(here) : null;
@@ -251,7 +299,7 @@ export default function RouteMap({ from, to, plane, estimated, track, label }: {
       }
       c.restore();
     }
-  }, [from, to, plane, estimated, track, world]);
+  }, [from, to, plane, estimated, track, others, world]);
 
   const schedule = useCallback(() => {
     cancelAnimationFrame(pending.current);
