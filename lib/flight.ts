@@ -41,6 +41,12 @@ export type FlightReply = {
   level: "full" | "basic";
   /** Full details exist but need the access code. */
   locked: boolean;
+  /** How old the answer is, in milliseconds: it may be a shared one. */
+  age: number;
+  /** Dollars of FlightAware used this month, as of this answer, and where the site stops. Full answers only. */
+  spending?: { used: number; limit: number };
+  /** Why full details are switched off for now, when they are. */
+  paused?: string;
 };
 
 export type Position = { lat: number; lon: number; heading: number | null; altitude: number | null; speed: number | null; at: string };
@@ -75,14 +81,24 @@ export function pickFlight(flights: Flight[], now: number): Flight | null {
   return flights.reduce<Flight | null>((best, f) => (!best || distance(f) < distance(best) ? f : best), null);
 }
 
-/** Milliseconds until it's worth asking FlightAware again. Each ask costs money, so quiet flights are asked about less. */
+/**
+ * How old an answer about this flight can get before it's worth asking
+ * FlightAware again (Infinity: it's over). Each ask costs money, so it's only
+ * often when something is about to happen.
+ */
 export function refreshDelay(f: Flight, now: number): number {
-  if (f.phase === "cancelled") return HOUR;
-  if (f.phase === "arrived") return now - ms(f.in.latest) < HOUR ? 10 * MIN : HOUR;
-  if (f.phase === "landed") return now - ms(f.on.latest) < HOUR ? 5 * MIN : HOUR;
-  if (f.phase === "scheduled" && ms(departure(f).latest) - now > 3 * HOUR) return 30 * MIN;
-  return 5 * MIN;
+  if (f.phase === "cancelled" || f.phase === "unknown") return Infinity;
+  if (f.phase === "arrived") return now - ms(f.in.latest) < HOUR ? 15 * MIN : Infinity; // baggage claim
+  if (f.phase === "landed") return now - ms(f.on.latest) < HOUR ? 5 * MIN : Infinity;
+  if (f.phase === "air") return ms(f.on.latest) - now > HOUR ? 30 * MIN : 10 * MIN;
+  if (f.phase === "taxiing") return 10 * MIN;
+  const left = ms(departure(f).latest) - now;
+  if (left < -12 * HOUR) return Infinity; // never heard of again
+  return left > 24 * HOUR ? 3 * HOUR : left > 3 * HOUR ? HOUR : left > HOUR ? 15 * MIN : 5 * MIN;
 }
+
+/** The same for a whole answer: as soon as any of its flights is due another look. Unknown numbers keep for a while. */
+export const answerKeeps = (flights: Flight[], now: number) => Math.min(6 * HOUR, ...flights.map((f) => refreshDelay(f, now)));
 
 const rad = Math.PI / 180;
 

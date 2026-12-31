@@ -54,8 +54,10 @@ export default function Tracker() {
       const body = await r.json();
       if (turn !== latest.current) return;
       if (!r.ok) throw new Error(body.error);
-      if (code.current && body.level === "full") saveCode(code.current);
-      setLoaded({ ...(body as FlightReply), number: wanted, at: Date.now() });
+      const reply = body as FlightReply;
+      if (code.current && (reply.level === "full" || reply.paused)) saveCode(code.current);
+      // If lookups were paused part-way, the times already on screen beat none at all.
+      setLoaded((old) => (reply.paused && old?.number === wanted && old.level === "full" ? { ...old, paused: reply.paused } : { ...reply, number: wanted, at: Date.now() - reply.age }));
       setProblem(badCode ? { number: wanted, message: "That access code isn't right.", badCode } : null);
     } catch (e) {
       if (turn !== latest.current) return;
@@ -86,10 +88,11 @@ export default function Tracker() {
   const tried = data?.at ?? 0;
   useEffect(() => {
     if (!flight || data?.level !== "full") return;
-    let last = tried;
+    let asked = 0;
     const check = () => {
-      if (document.hidden || Date.now() - last < refreshDelay(flight, Date.now())) return;
-      last = Date.now();
+      const now = Date.now();
+      if (document.hidden || now - tried < refreshDelay(flight, now) || now - asked < 5 * 60_000) return;
+      asked = now;
       load(number);
     };
     const t = setInterval(check, 20_000);
@@ -178,6 +181,11 @@ export default function Tracker() {
           </>
         )}
 
+        {data?.paused && (
+          <p role="status" className="mt-6 border-t border-line pt-4 text-sm text-late">
+            {data.paused}
+          </p>
+        )}
         {data?.locked && (
           <Unlock
             wrong={Boolean(trouble?.badCode)}
@@ -187,13 +195,18 @@ export default function Tracker() {
             }}
           />
         )}
-        {data && flight && data.level === "basic" && !data.locked && (
+        {data && flight && data.level === "basic" && !data.locked && !data.paused && (
           <p className="mt-6 border-t border-line pt-4 text-sm text-faint">Times, delays and gates aren&apos;t set up on this site yet.</p>
         )}
 
         <footer className="mt-8 text-xs leading-relaxed text-faint lg:mt-auto lg:pt-8">
           {data && data.level === "full" && <>Updated {span(now - data.at) === "0 min" ? "just now" : `${span(now - data.at)} ago`}. </>}
           {data?.level === "full" ? <>Flight data from <Out href="https://www.flightaware.com">FlightAware</Out>. </> : <>Routes from <Out href="https://www.adsbdb.com">adsbdb</Out>. </>}
+          {data?.spending && (
+            <>
+              FlightAware use this month: ${data.spending.used.toFixed(2)}. Lookups stop at ${data.spending.limit.toFixed(2)}.{" "}
+            </>
+          )}
           Live positions from <Out href="https://adsb.fi">adsb.fi</Out> and <Out href="https://adsb.lol">adsb.lol</Out>.
         </footer>
       </div>

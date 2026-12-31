@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseFlightNumber } from "./airlines.ts";
 import { airport } from "./airports.ts";
-import { arrival, delayMinutes, departure, estimatePosition, pickFlight, refreshDelay, type Flight } from "./flight.ts";
+import { answerKeeps, arrival, delayMinutes, departure, estimatePosition, pickFlight, refreshDelay, type Flight } from "./flight.ts";
 import { dayShift, shortDate, span, time } from "./format.ts";
 import { fromAdsb, fromAero, type AeroFlight } from "./sources.ts";
 
@@ -93,9 +93,19 @@ test("the likeliest flight is picked", () => {
 
 test("quiet flights are asked about less often", () => {
   const f = fromAero(aero());
-  assert.equal(refreshDelay(f, at("2026-01-09T00:00:00Z")), 30 * 60_000);
-  assert.equal(refreshDelay(f, at("2026-01-10T06:00:00Z")), 5 * 60_000);
-  assert.equal(refreshDelay(fromAero(aero({ cancelled: true })), 0), 60 * 60_000);
+  const min = 60_000;
+  assert.equal(refreshDelay(f, at("2026-01-08T00:00:00Z")), 180 * min);
+  assert.equal(refreshDelay(f, at("2026-01-10T00:00:00Z")), 60 * min);
+  assert.equal(refreshDelay(f, at("2026-01-10T06:00:00Z")), 15 * min);
+  assert.equal(refreshDelay(f, at("2026-01-10T07:00:00Z")), 5 * min);
+  const flying = fromAero(aero({ actual_off: "2026-01-10T07:50:00Z" }));
+  assert.equal(refreshDelay(flying, at("2026-01-10T12:00:00Z")), 30 * min);
+  assert.equal(refreshDelay(flying, at("2026-01-10T23:00:00Z")), 10 * min);
+  const over = fromAero(aero({ actual_in: "2026-01-10T23:55:00Z" }));
+  assert.equal(refreshDelay(over, at("2026-01-12T00:00:00Z")), Infinity);
+  assert.equal(refreshDelay(fromAero(aero({ cancelled: true })), 0), Infinity);
+  assert.equal(answerKeeps([over, flying], at("2026-01-10T23:00:00Z")), 10 * min);
+  assert.equal(answerKeeps([], 0), 360 * min);
 });
 
 test("the estimated position follows the short way round, across the date line", () => {

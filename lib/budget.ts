@@ -1,0 +1,42 @@
+// Keeps FlightAware inside its free monthly allowance. FlightAware has no
+// spending cap of its own, so the site asks what the account has used (which is
+// free) before every paid lookup, and stops at STOP_AT.
+//
+// Why $4 when $5 is free: FlightAware's figure can be 10 minutes old. The
+// Personal plan allows 10 lookups a minute at $0.005 each, $0.05 a minute, so
+// the last dollar covers 20 minutes of the fastest possible use.
+export const STOP_AT = 4;
+
+/** Paid lookups are off: the allowance is nearly used, or we couldn't tell. Its message can be shown to the visitor. */
+export class PausedError extends Error {}
+
+/**
+ * The start of the month to count spending from (UTC). For the first 12 hours of
+ * a month the one before still counts too, whichever time zone the bill is in.
+ */
+export function monthStart(now: number): string {
+  const d = new Date(now - 12 * 3_600_000);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString().slice(0, 10);
+}
+
+/** Dollars used this month across all the account's keys. Throws PausedError unless a paid lookup is safe. */
+export async function checkBudget(key: string, now = Date.now()): Promise<number> {
+  let spent: unknown;
+  try {
+    const r = await fetch(`https://aeroapi.flightaware.com/aeroapi/account/usage?start=${monthStart(now)}&all_keys=true`, {
+      headers: { accept: "application/json", "x-apikey": key },
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (r.status === 401 || r.status === 403) throw new PausedError("FlightAware turned down the site's API key, so times and gates are off.");
+    if (!r.ok) throw new Error(`usage ${r.status}`);
+    spent = ((await r.json()) as { total_cost?: unknown }).total_cost;
+    if (typeof spent !== "number" || !Number.isFinite(spent) || spent < 0) throw new Error(`usage total_cost: ${spent}`);
+  } catch (e) {
+    console.error("budget:", e);
+    if (e instanceof PausedError) throw e;
+    throw new PausedError("Couldn't check this month's FlightAware spending, so times and gates are paused. Try again in a minute.");
+  }
+  if (spent >= STOP_AT) throw new PausedError("Times and gates are paused until next month, to stay inside FlightAware's free allowance.");
+  return spent;
+}
