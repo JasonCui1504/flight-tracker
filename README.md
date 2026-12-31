@@ -1,6 +1,6 @@
 # Flights
 
-Type a flight number and see its date, departure and arrival times, delays, terminals and gates, with the plane on a live map. A second section, **Past performance**, shows how often a US route arrived on time over a year, and how often a given layover would have been long enough. Made for **https://flights.jascui.com**.
+Type a flight number and see its date, departure and arrival times, delays, terminals and gates, with the plane on a live map. A second section, **Past performance**, shows how often a US route arrived on time over a year, for the whole day or the hour your flight leaves, and how often a given layover would have been long enough. Made for **https://flights.jascui.com**.
 
 ## Where the data comes from
 

@@ -30,6 +30,8 @@ function load<T>(name: string): Promise<T> {
 const pct = (share: number) => (share > 0.995 && share < 1 ? ">99%" : share > 0 && share < 0.005 ? "<1%" : `${Math.round(share * 100)}%`);
 const monthName = (m: number, y: number, long = false) => new Intl.DateTimeFormat("en-US", { month: long ? "long" : "short", year: "numeric", timeZone: "UTC" }).format(Date.UTC(y, m - 1));
 const hourName = (h: number) => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
+/** "4:00 to 4:59 PM" */
+const hourSpan = (h: number) => `${h % 12 || 12}:00 to ${h % 12 || 12}:59 ${h < 12 ? "AM" : "PM"}`;
 const airlineName = (code: string) => airlineByCode(code)?.name ?? code;
 
 export default function History() {
@@ -42,6 +44,7 @@ export default function History() {
   };
   const layover = pick("layover", LAYOVERS, 0);
   const walk = pick("walk", WALKS, 20);
+  const hour = /^\d{1,2}$/.test(params.get("hour") ?? "") ? Number(params.get("hour")) : null;
 
   const [index, setIndex] = useState<HistoryIndex | null>(null);
   const [data, setData] = useState<{ from: string; routes: FromAirport } | null>(null);
@@ -91,7 +94,7 @@ export default function History() {
 
   return (
     <Shell here="/history" map={<RouteMap key={`${a?.code}-${b?.code}`} from={a} to={b} plane={null} estimated={false} label={a && b ? `Map of the route from ${a.city} to ${b.city}` : "Map of the world"} />}>
-      <RouteForm key={`${from}-${to}`} from={from} to={to} index={index} onSearch={(f, t) => go({ from: f, to: t, airline: f === from && t === to ? airline : "" })} />
+      <RouteForm key={`${from}-${to}`} from={from} to={to} index={index} onSearch={(f, t) => go({ from: f, to: t, ...(f === from && t === to ? {} : { airline: "", hour: "" }) })} />
 
       {failed && (
         <p role="alert" className="mt-5 text-bad">
@@ -116,7 +119,7 @@ export default function History() {
         </p>
       )}
       {route && Object.keys(route).length > 0 && (
-        <Results index={index!} to={b!} route={route} airline={Object.hasOwn(route, airline) ? airline : ""} layover={layover} walk={walk} onChange={go} />
+        <Results index={index!} from={a!} to={b!} route={route} airline={Object.hasOwn(route, airline) ? airline : ""} hour={hour} layover={layover} walk={walk} onChange={go} />
       )}
 
       <footer className="mt-8 text-xs leading-relaxed text-faint lg:mt-auto lg:pt-8">
@@ -201,13 +204,17 @@ function RouteForm({ from, to, index, onSearch }: { from: string; to: string; in
   );
 }
 
-function Results({ index, to, route, airline, layover, walk, onChange }: { index: HistoryIndex; to: Place; route: FromAirport[string]; airline: string; layover: number; walk: number; onChange: (c: Record<string, string>) => void }) {
-  const airlines = Object.keys(route)
-    .map((code) => ({ code, t: add(Object.values(route[code].h)) }))
-    .sort((a, b) => flights(b.t) - flights(a.t));
+function Results({ index, from, to, route, airline, hour: asked, layover, walk, onChange }: { index: HistoryIndex; from: Place; to: Place; route: FromAirport[string]; airline: string; hour: number | null; layover: number; walk: number; onChange: (c: Record<string, string>) => void }) {
   const shown = airline ? [route[airline]] : Object.values(route);
   const group = (kind: "h" | "m", key: number) => add(shown.map((r) => r[kind][key] ?? []));
-  const all = add(shown.flatMap((r) => Object.values(r.h)));
+  const day = add(shown.flatMap((r) => Object.values(r.h)));
+  const hours = Array.from({ length: 24 }, (_, h) => ({ h, t: group("h", h) })).filter(({ t }) => flights(t) > 0);
+  // Not every airline has a flight in every hour; without one, the whole day is shown.
+  const hour = hours.some(({ h }) => h === asked) ? asked : null;
+  const all = hour === null ? day : group("h", hour);
+  const airlines = Object.keys(route)
+    .map((code) => ({ code, year: flights(add(Object.values(route[code].h))), t: add(hour === null ? Object.values(route[code].h) : [route[code].h[hour] ?? []]) }))
+    .sort((a, b) => b.year - a.year);
   const n = flights(all);
 
   const spare = layover - DOORS - walk;
@@ -226,11 +233,19 @@ function Results({ index, to, route, airline, layover, walk, onChange }: { index
   return (
     <>
       <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-3">
-        <Pick label="Airline" value={airline} onPick={(v) => onChange({ airline: v })} wide={!layover}>
+        <Pick label="Airline" value={airline} onPick={(v) => onChange({ airline: v })}>
           <option value="">All airlines</option>
           {airlines.map(({ code }) => (
             <option key={code} value={code}>
               {airlineName(code)}
+            </option>
+          ))}
+        </Pick>
+        <Pick label={`Leaves ${from.code}`} value={hour ?? ""} onPick={(v) => onChange({ hour: v })}>
+          <option value="">Any time</option>
+          {hours.map(({ h }) => (
+            <option key={h} value={h}>
+              {hourSpan(h)}
             </option>
           ))}
         </Pick>
@@ -243,7 +258,7 @@ function Results({ index, to, route, airline, layover, walk, onChange }: { index
           ))}
         </Pick>
         {layover > 0 && (
-          <Pick label="Time to get off the plane and walk to the next gate" value={walk} onPick={(v) => onChange({ walk: v })} wide>
+          <Pick label="Time to next gate" value={walk} onPick={(v) => onChange({ walk: v })}>
             {WALKS.map((m) => (
               <option key={m} value={m}>
                 {m} min
@@ -262,12 +277,18 @@ function Results({ index, to, route, airline, layover, walk, onChange }: { index
           {!layover
             ? "On time means less than 15 minutes late at the gate, the US government's definition."
             : spare > 0
-              ? `That means arriving less than ${spare} min late: ${layover} min, less ${walk} to reach the gate and ${DOORS} because doors close before departure.`
+              ? `That means arriving less than ${spare} min late: ${layover} min, less ${walk} to get off and reach the gate, and ${DOORS} because doors close before departure.`
               : spare === 0
                 ? `You'd have to arrive early: reaching the gate and doors closing ${DOORS} min before departure use up the whole ${layover} min.`
                 : `You'd have to arrive over ${-spare} min early: reaching the gate and doors closing ${DOORS} min before departure take ${walk + DOORS} min.`}
           {layover > 0 && ` ${pct(under(all, ON_TIME))} arrived on time (less than 15 min late).`}
         </p>
+        {hour !== null && (
+          <p className="mt-2 text-sm text-subtle">
+            For flights leaving {from.code} from {hourSpan(hour)}. Over the whole day it&apos;s {pct(measure(day))}.
+          </p>
+        )}
+        {asked !== null && hour === null && <p className="mt-2 text-sm text-late">There are no {airline ? `${airlineName(airline)} ` : ""}flights at the time you picked, so this is for the whole day.</p>}
         {n < FEW && <p className="mt-2 text-sm text-late">Only {n} flights, so don&apos;t read much into this.</p>}
       </section>
 
@@ -280,9 +301,9 @@ function Results({ index, to, route, airline, layover, walk, onChange }: { index
         ))}
       </dl>
 
-      <Bars title="By scheduled departure time" first="Leaves" what={what} measure={measure} rows={Array.from({ length: 24 }, (_, h) => ({ name: hourName(h), full: `${hourName(h)} hour`, t: group("h", h) }))} />
-      <Bars title="By month" first="Month" what={what} measure={measure} rows={months(index).map(([m, y]) => ({ name: monthName(m, y), full: monthName(m, y, true), t: group("m", m) }))} />
-      {!airline && airlines.length > 1 && <Bars title="By airline" first="Airline" what={what} measure={measure} rows={airlines.map(({ code, t }) => ({ name: airlineName(code), full: airlineName(code), t }))} />}
+      <Bars title="By scheduled departure time" first="Leaves" what={what} measure={measure} rows={hours.map(({ h, t }) => ({ name: hourName(h), full: hourSpan(h), t, on: h === hour }))} />
+      <Bars title={hour === null ? "By month" : "By month, all departure times"} first="Month" what={what} measure={measure} rows={months(index).map(([m, y]) => ({ name: monthName(m, y), full: monthName(m, y, true), t: group("m", m) }))} />
+      {!airline && airlines.length > 1 && <Bars title={hour === null ? "By airline" : `By airline, leaving ${hourSpan(hour)}`} first="Airline" what={what} measure={measure} rows={airlines.map(({ code, t }) => ({ name: airlineName(code), full: airlineName(code), t }))} />}
     </>
   );
 }
@@ -291,7 +312,7 @@ const lateness = (min: number) => (min > 0 ? `${min} min late` : min < 0 ? `${-m
 
 function Pick({ label, value, onPick, wide, children }: { label: string; value: string | number; onPick: (v: string) => void; wide?: boolean; children: ReactNode }) {
   return (
-    <label className={`flex flex-col gap-1 text-sm text-subtle ${wide && label.length > 30 ? "col-span-2" : ""}`}>
+    <label className={`flex min-w-0 flex-col gap-1 text-sm text-subtle ${wide ? "col-span-2" : ""}`}>
       {label}
       <select value={value} onChange={(e) => onPick(e.target.value)} className={`${select} w-full`}>
         {children}
@@ -301,7 +322,7 @@ function Pick({ label, value, onPick, wide, children }: { label: string; value: 
 }
 
 /** A table whose middle column is a bar. Every number is written out, so nothing depends on seeing or hovering over the bars. */
-function Bars({ title, first, what, rows, measure }: { title: string; first: string; what: string; rows: { name: string; full: string; t: Tally }[]; measure: (t: Tally) => number }) {
+function Bars({ title, first, what, rows, measure }: { title: string; first: string; what: string; rows: { name: string; full: string; t: Tally; on?: boolean }[]; measure: (t: Tally) => number }) {
   const some = rows.map((r) => ({ ...r, n: flights(r.t) })).filter((r) => r.n > 0);
   if (!some.length) return null;
   return (
@@ -324,17 +345,17 @@ function Bars({ title, first, what, rows, measure }: { title: string; first: str
           </tr>
         </thead>
         <tbody>
-          {some.map(({ name, full, t, n }) => {
+          {some.map(({ name, full, t, n, on }) => {
             const share = measure(t);
             return (
-              <tr key={full} className="h-7">
-                <th scope="row" aria-label={full} className="truncate pr-2 text-left font-normal text-subtle">
+              <tr key={full} className={`h-7 ${on ? "font-semibold" : ""}`}>
+                <th scope="row" aria-label={on ? `${full}, your flight` : full} className={`truncate pr-2 text-left ${on ? "text-prose" : "font-normal text-subtle"}`}>
                   {name}
                 </th>
                 <td>
                   <div className="flex items-center gap-2">
                     <div className="min-w-0 flex-1" aria-hidden="true">
-                      <div className={`h-3 rounded-r ${n < FEW ? "bg-bar/45" : "bg-bar"}`} style={{ width: `${share * 100}%` }} />
+                      <div className={`h-3 rounded-r ${n < FEW ? "bg-bar/45" : on ? "bg-good" : "bg-bar"}`} style={{ width: `${share * 100}%` }} />
                     </div>
                     <span className="w-10 text-right">{pct(share)}</span>
                   </div>
