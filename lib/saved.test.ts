@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Flight, Phase } from "./flight.ts";
-import { finished, localDay, news, nextCheck, nowTold, onDay, toldOf, upcoming, type Saved } from "./saved.ts";
+import { finished, localDay, news, nextCheck, nowTold, onDay, punctuality, toldOf, upcoming, type Saved } from "./saved.ts";
 import { fromAero, type AeroFlight } from "./sources.ts";
 
 const aero = (over: Partial<AeroFlight> = {}): Flight =>
@@ -89,4 +89,14 @@ test("the countdown is in hours from a day before", () => {
   assert.equal(upcoming(1.9 * H), "Upcoming in 1 hour");
   assert.equal(upcoming(0.5 * H), "Upcoming in less than 1 hour");
   assert.equal(upcoming(-1), "Due to leave");
+});
+
+test("punctuality is about leaving, then about arriving", () => {
+  const moved = (min: number) => aero({ estimated_out: new Date(Date.parse("2027-01-05T11:00:00Z") + min * 60_000).toISOString() });
+  assert.deepEqual([-20, -5, -4, 0, 14, 15].map((m) => punctuality(moved(m))!.is), ["early", "early", "ontime", "ontime", "ontime", "late"]);
+  assert.equal(punctuality(moved(25))!.text, "25 min late");
+  // Left 2 minutes late, but due in 12 minutes early.
+  assert.equal(punctuality(aero({ ...off, estimated_in: "2027-01-05T14:33:00Z" }))!.text, "12 min early");
+  assert.equal(punctuality(aero({ cancelled: true }))!.is, "cancelled");
+  assert.equal(punctuality({ ...aero(), id: "plan-2027-01-05T11:00:00Z IAH" }), null, "only the timetable is known");
 });

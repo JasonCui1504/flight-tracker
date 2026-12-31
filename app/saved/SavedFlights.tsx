@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { arrival, delayMinutes, departure, type Flight } from "@/lib/flight";
+import { arrival, departure, type Flight } from "@/lib/flight";
 import { span, time } from "@/lib/format";
-import { upcoming, type Saved, type SavedReply } from "@/lib/saved";
+import { FLIGHT_COST, punctuality, upcoming, type Punctuality, type Saved, type SavedReply, type Spending } from "@/lib/saved";
 import { alertState, startAlerts, stopAlerts, type AlertState } from "../alerts";
 import { api, ApiError, readCode, saveCode } from "../code";
 import RouteMap from "../RouteMap";
-import { action, field, Shell } from "../ui";
+import { action, field, Meter, Out, Shell, Tile } from "../ui";
 import Unlock from "../Unlock";
 
 const dayName = (date: string) => new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(Date.parse(`${date}T00:00:00Z`));
@@ -71,6 +71,8 @@ export default function SavedFlights() {
   const coming = useMemo(() => (data?.flights ?? []).flatMap(({ flight: f }) => (f && f.phase !== "arrived" && f.phase !== "cancelled" ? [f] : [])), [data]);
   const next = coming[0] ?? null;
   const others = useMemo(() => coming.slice(1), [coming]);
+  // The first box that isn't over yet, even if its times aren't known.
+  const first = data?.flights.find(({ flight: f }) => f?.phase !== "arrived" && f?.phase !== "cancelled")?.id;
   const locked = trouble?.status === 401;
 
   return (
@@ -102,7 +104,7 @@ export default function SavedFlights() {
           ) : (
             <ul className="mt-5 flex flex-col gap-3">
               {data.flights.map((s) => (
-                <Card key={s.id} saved={s} now={now} onRemoved={data.viewer ? null : load} />
+                <Card key={s.id} saved={s} next={s.id === first} now={now} onRemoved={data.viewer ? null : load} />
               ))}
             </ul>
           )}
@@ -110,6 +112,7 @@ export default function SavedFlights() {
             <>
               <Alerts ready={data.alerts} timer={data.timer} />
               <Share />
+              {data.spending && <SpendingBoard spending={data.spending} flights={data.flights} />}
             </>
           )}
         </>
@@ -161,33 +164,44 @@ function AddFlight({ onAdded }: { onAdded: () => Promise<void> }) {
   );
 }
 
-function status(f: Flight, now: number): { text: string; tone: string } {
+/** What it's doing now. How punctual it is has its own label. */
+function status(f: Flight, now: number): string {
   const at = (iso: string | null, place: Flight["from"]) => (iso && place ? time(iso, place.tz) : "");
-  const dep = departure(f);
   switch (f.phase) {
     case "cancelled":
-      return { text: "Cancelled", tone: "text-bad" };
+      return "Check with the airline";
     case "arrived":
-      return { text: `At the gate since ${at(f.in.latest, f.to)}`, tone: "text-good" };
+      return `At the gate since ${at(f.in.latest, f.to)}`;
     case "landed":
-      return { text: `Landed at ${at(f.on.latest, f.to)}`, tone: "text-good" };
+      return `Landed at ${at(f.on.latest, f.to)}`;
     case "air":
-      return { text: `In the air, lands about ${at(f.on.latest, f.to)}`, tone: "text-good" };
+      return `In the air, lands about ${at(f.on.latest, f.to)}`;
     case "taxiing":
-      return { text: `Left the gate at ${at(f.out.latest, f.from)}`, tone: "text-good" };
+      return `Left the gate at ${at(f.out.latest, f.from)}`;
   }
-  const late = delayMinutes(dep) ?? 0;
-  const wait = upcoming(dep.latest ? Date.parse(dep.latest) - now : 0);
-  return late >= 15 ? { text: `${wait}, delayed ${span(late * 60_000)}`, tone: "text-late" } : { text: wait, tone: "text-subtle" };
+  const leaves = departure(f).latest;
+  return upcoming(leaves ? Date.parse(leaves) - now : 0);
 }
 
-function Card({ saved: s, now, onRemoved }: { saved: Saved; now: number; onRemoved: (() => Promise<void>) | null }) {
+/** Box and label colours. */
+const LOOK: Record<Punctuality | "none", { box: string; label: string }> = {
+  ontime: { box: "border-good/35 bg-good/10", label: "bg-good/20 text-good" },
+  late: { box: "border-late/45 bg-late/10", label: "bg-late/20 text-late" },
+  early: { box: "border-early/45 bg-early/10", label: "bg-early/20 text-early" },
+  cancelled: { box: "border-bad/45 bg-bad/10", label: "bg-bad/20 text-bad" },
+  none: { box: "border-line bg-surface", label: "" },
+};
+
+function Card({ saved: s, next, now, onRemoved }: { saved: Saved; next: boolean; now: number; onRemoved: (() => Promise<void>) | null }) {
   const [busy, setBusy] = useState(false);
   const f = s.flight;
   const dep = f && departure(f);
   const arr = f && arrival(f);
   const near = Date.parse(`${s.date}T00:00:00Z`) - now < 2 * 86_400_000;
-  const about = f ? status(f, now) : { text: near ? "Times aren't posted yet" : "Times appear about two days before", tone: "text-faint" };
+  const about = f ? status(f, now) : near ? "Times aren't posted yet" : "Times appear about two days before";
+  const timing = f && punctuality(f);
+  const look = LOOK[timing?.is ?? "none"];
+  const underway = f && ["taxiing", "air", "landed"].includes(f.phase);
   const remove = async () => {
     setBusy(true);
     await api(`saved?id=${encodeURIComponent(s.id)}`, "DELETE").catch(() => {});
@@ -196,6 +210,7 @@ function Card({ saved: s, now, onRemoved }: { saved: Saved; now: number; onRemov
   };
   const body = (
     <>
+      {next && <p className="mb-1 text-xs font-semibold text-good">{underway ? "In progress" : "Next flight"}</p>}
       <p className="text-sm text-subtle">
         <span className="font-semibold text-prose">{s.ident}</span> · {dayName(s.date)}
       </p>
@@ -210,13 +225,16 @@ function Card({ saved: s, now, onRemoved }: { saved: Saved; now: number; onRemov
           {f.from.gate && `, Gate ${f.from.gate}`}
         </p>
       )}
-      <p className={`mt-1.5 text-sm ${about.tone}`}>{about.text}</p>
+      <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-subtle">
+        {timing && <span className={`rounded-md px-2 py-0.5 font-medium ${look.label}`}>{timing.text}</span>}
+        {about}
+      </p>
     </>
   );
   return (
-    <li className="flex rounded-xl border border-line bg-surface">
+    <li className={`flex rounded-xl border ${look.box} ${next ? "my-1 ring-2 ring-good ring-offset-2 ring-offset-canvas" : ""}`}>
       {near ? (
-        <Link href={`/?f=${encodeURIComponent(s.ident)}&d=${s.date}`} className="min-w-0 flex-1 rounded-xl p-4 hover:bg-lift">
+        <Link href={`/?f=${encodeURIComponent(s.ident)}&d=${s.date}`} className="min-w-0 flex-1 rounded-xl p-4 hover:bg-prose/5">
           {body}
         </Link>
       ) : (
@@ -228,6 +246,36 @@ function Card({ saved: s, now, onRemoved }: { saved: Saved; now: number; onRemov
         </button>
       )}
     </li>
+  );
+}
+
+const dollars = (n: number) => `$${n.toFixed(2)}`;
+
+/** What FlightAware has cost this month, and what's still to come. */
+function SpendingBoard({ spending: { used, limit, resets }, flights }: { spending: Spending; flights: Saved[] }) {
+  const ahead = flights.filter((s) => s.date < resets && s.flight?.phase !== "arrived" && s.flight?.phase !== "cancelled").length;
+  return (
+    <section className="mt-6 border-t border-line pt-5">
+      <h2 className="font-medium">FlightAware spending</h2>
+      <dl className="mt-3 grid grid-cols-2 gap-2 text-xs text-faint">
+        <Tile name="Used this month">
+          {used === null ? (
+            "Can't tell now"
+          ) : (
+            <>
+              {dollars(used)} <span className="text-sm font-normal text-faint">of {dollars(limit)}</span>
+              <Meter used={used} limit={limit} />
+            </>
+          )}
+        </Tile>
+        <Tile name="Left before it stops">{used === null ? "Can't tell now" : dollars(Math.max(0, limit - used))}</Tile>
+        <Tile name="Saved flights this month">{ahead ? `About ${dollars(ahead * FLIGHT_COST)} for ${ahead}` : "None to come"}</Tile>
+        <Tile name="Starts over">{dayName(resets)}</Tile>
+      </dl>
+      <p className="mt-3 text-xs leading-relaxed text-faint">
+        The site stops itself at {dollars(limit)}, inside FlightAware&apos;s free $5. The figure can be 10 minutes behind. <Out href="https://www.flightaware.com/aeroapi/portal/">Check it at FlightAware</Out>
+      </p>
+    </section>
   );
 }
 

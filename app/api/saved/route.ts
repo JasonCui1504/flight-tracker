@@ -3,7 +3,7 @@ import { parseFlightNumber } from "@/lib/airlines";
 import { PausedError } from "@/lib/budget";
 import { SourceError } from "@/lib/sources";
 import { forOwner, forViewers } from "@/lib/owner";
-import { flightOn } from "@/lib/paid";
+import { flightOn, spending } from "@/lib/paid";
 import { toldOf, type Saved, type SavedReply } from "@/lib/saved";
 import { putSaved, removeSaved, savedFlights } from "@/lib/store";
 import { hasTimer, timerAge } from "@/lib/timer";
@@ -15,7 +15,8 @@ const MOST = 40;
 export const GET = forViewers(async (_, who) => {
   const { flights, paused } = await watch();
   if (who === "viewer") return Response.json({ flights, viewer: true, alerts: false, timer: null, paused } satisfies SavedReply, noStore);
-  const reply: SavedReply = { flights, viewer: false, alerts: hasTimer(), timer: hasTimer() && flights.length ? await timerAge() : null, paused };
+  const [timer, spent] = await Promise.all([hasTimer() && flights.length ? timerAge() : null, spending()]);
+  const reply: SavedReply = { flights, viewer: false, alerts: hasTimer(), timer, spending: spent, paused };
   return Response.json(reply, noStore);
 });
 

@@ -9,7 +9,7 @@ import RouteMap from "./RouteMap";
 import { onDay } from "@/lib/saved";
 import { readCode, saveCode } from "./code";
 import SaveFlight from "./SaveFlight";
-import { action, field, Out, select, Shell } from "./ui";
+import { action, field, Meter, Out, select, Shell, Tile } from "./ui";
 import Unlock from "./Unlock";
 
 const POSITION_EVERY = 15_000;
@@ -233,9 +233,7 @@ export default function Tracker() {
               {data.spending && (
                 <Tile name="FlightAware this month">
                   ${data.spending.used.toFixed(2)} <span className="text-sm font-normal text-faint">of ${data.spending.limit.toFixed(2)}</span>
-                  <span aria-hidden="true" className="mt-2 block h-1 overflow-hidden rounded-full bg-line">
-                    <span className={`block h-full rounded-full ${data.spending.used > data.spending.limit * 0.8 ? "bg-late" : "bg-good"}`} style={{ width: `${Math.min(100, (data.spending.used / data.spending.limit) * 100)}%` }} />
-                  </span>
+                  <Meter used={data.spending.used} limit={data.spending.limit} />
                 </Tile>
               )}
             </dl>
@@ -266,13 +264,6 @@ export default function Tracker() {
     </Shell>
   );
 }
-
-const Tile = ({ name, children }: { name: string; children: ReactNode }) => (
-  <div className="rounded-lg border border-line bg-surface px-3 py-2.5">
-    <dt>{name}</dt>
-    <dd className="mt-0.5 text-base font-semibold text-prose">{children}</dd>
-  </div>
-);
 
 function SearchForm({ initial, busy, onSearch }: { initial: string; busy: boolean; onSearch: (s: string) => void }) {
   const [text, setText] = useState(initial);
@@ -331,7 +322,7 @@ const lateness = (m: Moment) => {
   const d = delayMinutes(m);
   if (d === null) return null;
   if (d >= 5) return { text: `${span(d * 60_000)} late`, tone: d >= 15 ? "text-late" : "text-subtle" };
-  if (d <= -5) return { text: `${span(-d * 60_000)} early`, tone: "text-good" };
+  if (d <= -5) return { text: `${span(-d * 60_000)} early`, tone: "text-early" };
   return { text: "On time", tone: "text-good" };
 };
 

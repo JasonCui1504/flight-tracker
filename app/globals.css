@@ -12,6 +12,7 @@
   --faint: #8aa498;
   --good: #7fd49a;
   --late: #f2b45c;
+  --early: #7fc3f0;
   --bad: #f28b7d;
   --bar: #6f9d79;
 }
@@ -26,6 +27,7 @@
   --color-faint: var(--faint);
   --color-good: var(--good);
   --color-late: var(--late);
+  --color-early: var(--early);
   --color-bad: var(--bad);
   --color-bar: var(--bar);
   --font-sans: "Geist Variable", system-ui, sans-serif;

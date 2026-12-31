@@ -25,7 +25,7 @@ FlightAware's Personal plan has $5 of free use a month but no spending cap of it
 - Recorded paths from FlightAware stop earlier, at $3. The map then draws the direct line.
 - If it can't read the figure, it doesn't spend.
 - A saved flight costs about 15 cents to follow from the day before until it reaches the gate (about 27 lookups), plus 2 cents if it was saved more than a day and a half ahead.
-- The bottom of the page shows what's been used.
+- The bottom of the page shows what's been used. My flights has the month's figures: used, left, saved flights still to come and when it starts over.
 
 It can only stop this site. Anything else using the same FlightAware account can still spend, though the site counts that too.
 

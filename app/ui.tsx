@@ -11,6 +11,20 @@ export const Out = ({ href, children }: { href: string; children: ReactNode }) =
   </a>
 );
 
+export const Tile = ({ name, children }: { name: string; children: ReactNode }) => (
+  <div className="rounded-lg border border-line bg-surface px-3 py-2.5">
+    <dt>{name}</dt>
+    <dd className="mt-0.5 text-base font-semibold text-prose">{children}</dd>
+  </div>
+);
+
+/** How much of an allowance is gone. Amber from 80%. */
+export const Meter = ({ used, limit }: { used: number; limit: number }) => (
+  <span aria-hidden="true" className="mt-2 block h-1 overflow-hidden rounded-full bg-line">
+    <span className={`block h-full rounded-full ${used > limit * 0.8 ? "bg-late" : "bg-good"}`} style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />
+  </span>
+);
+
 /** The map beside (on a phone, above) everything else, with the site's two sections. */
 export function Shell({ here, map, children }: { here: "/" | "/saved" | "/history"; map: ReactNode; children: ReactNode }) {
   return (

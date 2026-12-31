@@ -28,8 +28,14 @@ export function monthStart(now: number): string {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString().slice(0, 10);
 }
 
-/** Dollars used this month across all the account's keys. Throws PausedError unless a paid lookup is safe. */
-export async function checkBudget(key: string, now = Date.now(), stopAt = STOP_AT): Promise<number> {
+/** The day the count starts over, for the month being counted now. */
+export function monthEnd(now: number): string {
+  const d = new Date(monthStart(now));
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+}
+
+/** Dollars used this month across all the account's keys. Asking is free. Throws PausedError if there's no telling. */
+export async function spentThisMonth(key: string, now = Date.now()): Promise<number> {
   let spent: unknown;
   try {
     const r = await fetch(`https://aeroapi.flightaware.com/aeroapi/account/usage?start=${monthStart(now)}&all_keys=true`, {
@@ -46,6 +52,12 @@ export async function checkBudget(key: string, now = Date.now(), stopAt = STOP_A
     if (e instanceof PausedError) throw e;
     throw new PausedError("Couldn't check this month's FlightAware spending, so times and gates are paused. Try again in a minute.");
   }
+  return spent;
+}
+
+/** What's been used, if a paid lookup is safe. Throws PausedError otherwise. */
+export async function checkBudget(key: string, now = Date.now(), stopAt = STOP_AT): Promise<number> {
+  const spent = await spentThisMonth(key, now);
   if (spent >= stopAt) throw new PausedError("Times and gates are paused until next month, to stay inside FlightAware's free allowance.");
   return spent;
 }

@@ -15,6 +15,11 @@ export type Saved = {
   checked: number;
   told: Told | null;
 };
+/** FlightAware this month, in dollars. `used` is null when it can't be read. `resets` is a day, "2027-02-01". */
+export type Spending = { used: number | null; limit: number; resets: string };
+/** What following one saved flight to its gate costs, about: see nextCheck. */
+export const FLIGHT_COST = 0.15;
+
 export type SavedReply = {
   flights: Saved[];
   /** Seen with the view code: nothing can be changed. */
@@ -23,6 +28,8 @@ export type SavedReply = {
   alerts: boolean;
   /** How long ago the background timer last called, in ms; null when it has nothing to do. */
   timer: number | "never" | null;
+  /** The owner only. */
+  spending?: Spending;
   paused?: string;
 };
 
@@ -69,6 +76,23 @@ export function nextCheck(s: Pick<Saved, "date" | "flight" | "checked">, now: nu
   if (left > 24 * HOUR) return dep - 24 * HOUR;
   if (left > 3 * HOUR) return Math.min(after(360), dep - 3 * HOUR);
   return after(left > HOUR ? 30 : left > 0 ? 10 : 5);
+}
+
+export type Punctuality = "ontime" | "late" | "early" | "cancelled";
+
+/**
+ * How it's doing, or null while only the timetable is known. Until it takes off
+ * that's about leaving, and from then on about arriving. Late starts at 15
+ * minutes, as in the past-performance records.
+ */
+export function punctuality(f: Flight): { is: Punctuality; text: string } | null {
+  if (f.phase === "cancelled") return { is: "cancelled", text: "Cancelled" };
+  if (f.id.startsWith("plan-") || f.phase === "unknown") return null;
+  const min = delayMinutes(f.phase === "scheduled" || f.phase === "taxiing" ? departure(f) : arrival(f));
+  if (min === null) return null;
+  if (min >= 15) return { is: "late", text: `${span(min * MIN)} late` };
+  if (min <= -5) return { is: "early", text: `${span(-min * MIN)} early` };
+  return { is: "ontime", text: "On time" };
 }
 
 /** "Upcoming in 5 hours" from a day before. Whole hours, rounded down: never more time than there is. */

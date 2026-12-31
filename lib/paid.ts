@@ -1,9 +1,9 @@
 // Every FlightAware lookup of a flight goes through here.
 import { unstable_cache } from "next/cache";
 import { airlineByCode } from "./airlines";
-import { checkBudget, PATHS_STOP_AT } from "./budget";
+import { checkBudget, monthEnd, PATHS_STOP_AT, spentThisMonth, STOP_AT } from "./budget";
 import { answerKeeps, type Flight } from "./flight";
-import { onDay } from "./saved";
+import { onDay, type Spending } from "./saved";
 import { aeroFlights, aeroSchedule } from "./sources";
 
 const MINUTE = 60_000;
@@ -61,4 +61,18 @@ export async function flightOn(q: { ident: string; icao: string }, date: string)
     return [];
   });
   return { flight: onDay(flights, date), checked: flights.length ? Date.now() : 0 };
+}
+
+// FlightAware's own figure is up to 10 minutes old, so there's no use asking for it every minute.
+const usage = unstable_cache(
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the window is only there to be part of the key
+  async (_window: number) => ({ used: await spentThisMonth(process.env.FLIGHTAWARE_API_KEY!) }),
+  ["usage-v1"],
+  { revalidate: 3600 },
+);
+
+/** What this month has cost so far, for the owner to see. */
+export async function spending(now = Date.now()): Promise<Spending> {
+  const { used } = await usage(Math.floor(now / (3 * MINUTE))).catch(() => ({ used: null }));
+  return { used, limit: STOP_AT, resets: monthEnd(now) };
 }
