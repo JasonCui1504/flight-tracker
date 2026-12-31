@@ -9,9 +9,10 @@
 export const STOP_AT = 4.5;
 
 /**
- * Recorded flight paths cost $0.012 instead, and are only nice to have, so they
- * stop here. That keeps the last $1.50 for times and gates, and $5 out of reach
- * even if the last 10 minutes were all paths ($1.20).
+ * Recorded flight paths cost $0.012 and timetables $0.02 instead, and are only
+ * nice to have, so they stop here. That keeps the last $1.50 for times and gates, and $5 out of reach
+ * even if the last 10 minutes were all paths ($1.20); timetables are only asked for
+ * when someone saves a flight.
  */
 export const PATHS_STOP_AT = 3;
 

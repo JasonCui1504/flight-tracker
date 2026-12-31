@@ -12,17 +12,18 @@ export const Out = ({ href, children }: { href: string; children: ReactNode }) =
 );
 
 /** The map beside (on a phone, above) everything else, with the site's two sections. */
-export function Shell({ here, map, children }: { here: "/" | "/history"; map: ReactNode; children: ReactNode }) {
+export function Shell({ here, map, children }: { here: "/" | "/saved" | "/history"; map: ReactNode; children: ReactNode }) {
   return (
     <main className="lg:grid lg:h-dvh lg:grid-cols-[26rem_minmax(0,1fr)]">
       <div className={`sticky top-0 lg:relative lg:order-2 lg:h-dvh ${here === "/" ? "h-[42svh]" : "h-[30svh]"}`}>{map}</div>
       <div
         className={`relative z-10 -mt-4 rounded-t-2xl border-t border-line bg-canvas px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 lg:order-1 lg:mt-0 lg:flex lg:h-dvh lg:min-h-0 lg:flex-col lg:overflow-y-auto lg:rounded-none lg:border-r lg:border-t-0 lg:px-6 ${here === "/" ? "min-h-[calc(58svh+1rem)]" : "min-h-[calc(70svh+1rem)]"}`}
       >
-        <nav aria-label="Sections" className="mb-4 flex gap-6 text-sm">
+        <nav aria-label="Sections" className="mb-4 flex gap-5 text-sm">
           {(
             [
               ["/", "Live flight"],
+              ["/saved", "My flights"],
               ["/history", "Past performance"],
             ] as const
           ).map(([href, name]) => (

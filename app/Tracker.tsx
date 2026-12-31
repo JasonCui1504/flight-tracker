@@ -6,32 +6,21 @@ import { arrival, delayMinutes, departure, estimatePosition, pickFlight, refresh
 import { dayShift, longDate, shortDate, span, time, zoneName } from "@/lib/format";
 import { extend, GAP, type LonLat, type Track } from "@/lib/track";
 import RouteMap from "./RouteMap";
+import { onDay } from "@/lib/saved";
+import { readCode, saveCode } from "./code";
+import SaveFlight from "./SaveFlight";
 import { action, field, Out, select, Shell } from "./ui";
+import Unlock from "./Unlock";
 
-const CODE_KEY = "flights-code";
 const POSITION_EVERY = 15_000;
-
-const readCode = () => {
-  try {
-    return localStorage.getItem(CODE_KEY);
-  } catch {
-    return null;
-  }
-};
-const saveCode = (code: string | null) => {
-  try {
-    if (code) localStorage.setItem(CODE_KEY, code);
-    else localStorage.removeItem(CODE_KEY);
-  } catch {
-    // Private browsing: the code just isn't remembered.
-  }
-};
 
 type Loaded = FlightReply & { number: string; at: number };
 type Problem = { number: string; message: string; badCode?: boolean };
 
 export default function Tracker() {
-  const number = useSearchParams().get("f") ?? "";
+  const params = useSearchParams();
+  const number = params.get("f") ?? "";
+  const day = params.get("d") ?? "";
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -64,7 +53,7 @@ export default function Tracker() {
       if (code.current && (reply.level === "full" || reply.paused)) saveCode(code.current);
       // If lookups were paused part-way, the times already on screen beat none at all.
       setLoaded((old) => (reply.paused && old?.number === wanted && old.level === "full" ? { ...old, paused: reply.paused } : { ...reply, number: wanted, at: Date.now() - reply.age }));
-      setProblem(badCode ? { number: wanted, message: "That access code isn't right.", badCode } : null);
+      setProblem(badCode ? { number: wanted, message: "That code isn't right.", badCode } : null);
     } catch (e) {
       if (turn !== latest.current) return;
       const offline = e instanceof TypeError || e instanceof SyntaxError;
@@ -87,8 +76,8 @@ export default function Tracker() {
   const waiting = Boolean(number) && !data && !trouble;
   const flight = useMemo(() => {
     if (!data) return null;
-    return data.flights.find((f) => f.id === chosen) ?? pickFlight(data.flights, data.at);
-  }, [data, chosen]);
+    return data.flights.find((f) => f.id === chosen) ?? (day ? onDay(data.flights, day) : null) ?? pickFlight(data.flights, data.at);
+  }, [data, chosen, day]);
 
   // Ask again when this flight is due another look, but only while someone's looking.
   const tried = data?.at ?? 0;
@@ -214,6 +203,7 @@ export default function Tracker() {
           <>
             {data.flights.length > 1 && <Dates flights={data.flights} flight={flight} now={now} onPick={setChosen} />}
             <Details flight={flight} now={now} heard={heard} guessed={Boolean(guess)} looked={looked} failed={Boolean(looked && fix?.failed)} locked={data.locked} />
+            {data.level === "full" && !data.viewer && <SaveFlight key={flight.id} flight={flight} saved={Boolean(day) && onDay([flight], day) !== null} />}
           </>
         )}
 
@@ -224,6 +214,7 @@ export default function Tracker() {
         )}
         {data?.locked && (
           <Unlock
+            what="This flight's route, times, delays and gates are locked."
             wrong={Boolean(trouble?.badCode)}
             onCode={(c) => {
               code.current = c;
@@ -232,7 +223,7 @@ export default function Tracker() {
           />
         )}
         {data && flight && data.level === "basic" && !data.locked && !data.paused && (
-          <p className="mt-6 border-t border-line pt-4 text-sm text-faint">The schedule, delays and gates aren&apos;t set up on this site yet.</p>
+          <p className="mt-6 border-t border-line pt-4 text-sm text-faint">{data.viewer ? "Your view code shows times and gates for the flights shared with you, on My flights." : "The schedule, delays and gates aren't set up on this site yet."}</p>
         )}
 
         <footer className="mt-8 text-xs text-faint lg:mt-auto lg:pt-8">
@@ -312,36 +303,6 @@ function SearchForm({ initial, busy, onSearch }: { initial: string; busy: boolea
   );
 }
 
-function Unlock({ wrong, onCode }: { wrong: boolean; onCode: (code: string) => Promise<void> }) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    await onCode(text.trim());
-    setBusy(false);
-  };
-  return (
-    <form onSubmit={submit} className="mt-6 border-t border-line pt-5">
-      <label htmlFor="code" className="text-sm text-subtle">
-        This flight&apos;s route, times, delays and gates are locked.
-      </label>
-      <p className="mt-1 text-sm text-faint">If this is your site, enter the access code you made up when you set it up (not your FlightAware key). You only do this once per device.</p>
-      <div className="mt-3 flex gap-2">
-        <input id="code" placeholder="Access code" type="password" autoComplete="current-password" value={text} onChange={(e) => setText(e.target.value)} className={field} />
-        <button disabled={busy || !text.trim()} className={action}>
-          Unlock
-        </button>
-      </div>
-      {wrong && (
-        <p role="alert" className="mt-2 text-sm text-bad">
-          That access code isn&apos;t right.
-        </p>
-      )}
-    </form>
-  );
-}
-
 function Dates({ flights, flight, now, onPick }: { flights: Flight[]; flight: Flight; now: number; onPick: (id: string) => void }) {
   const options = flights
     .map((f) => ({ f, at: departure(f).scheduled ?? departure(f).latest }))
@@ -414,8 +375,6 @@ function Details({ flight: f, now, heard, guessed, looked, failed, locked }: { f
   const airborne = f.off.latest && f.on.latest ? Date.parse(f.on.latest) - Date.parse(f.off.latest) : 0;
 
   const facts: [string, ReactNode][] = [];
-  if (f.off.latest && f.from) facts.push([f.off.happened ? "Took off" : "Take-off", <Clock key="off" m={f.off} tz={f.from.tz} />]);
-  if (f.on.latest && f.to) facts.push([f.on.happened ? "Landed" : "Landing", <Clock key="on" m={f.on} tz={f.to.tz} />]);
   if (airborne > 0) facts.push(["Time in the air", span(airborne)]);
   if (heard?.altitude != null) facts.push(["Altitude", `${heard.altitude.toLocaleString("en-US")} ft`]);
   if (heard?.speed != null) facts.push(["Speed", `${Math.round(heard.speed * 1.15078)} mph`]);
@@ -440,6 +399,8 @@ function Details({ flight: f, now, heard, guessed, looked, failed, locked }: { f
         <Stop place={f.to} moment={arr} verb="Arrives" done="Arrived" shift={shift} baggage={f.baggage} cancelled={f.phase === "cancelled"} />
       </div>
 
+      {f.phase !== "cancelled" && <Steps flight={f} />}
+
       {facts.length > 0 && f.phase !== "cancelled" && (
         <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3 lg:grid-cols-2">
           {facts.map(([k, v]) => (
@@ -456,11 +417,36 @@ function Details({ flight: f, now, heard, guessed, looked, failed, locked }: { f
   );
 }
 
-const Clock = ({ m, tz }: { m: Moment; tz: string }) => (
-  <>
-    {time(m.latest!, tz)} {!m.happened && <span className="text-sm text-faint">est.</span>}
-  </>
-);
+/** The flight's four moments, gate to gate, ticked off as they happen. */
+function Steps({ flight: f }: { flight: Flight }) {
+  const steps = (
+    [
+      [f.out, f.from, "Left the gate", "Leaves the gate"],
+      [f.off, f.from, "Took off", "Takes off"],
+      [f.on, f.to, "Landed", "Lands"],
+      [f.in, f.to, "Arrived at the gate", "Arrives at the gate"],
+    ] as const
+  ).filter(([m, place]) => m.latest && place);
+  if (!steps.length) return null;
+  const last = steps.findLastIndex(([m]) => m.happened);
+  return (
+    <section className="border-b border-line py-5">
+      <h2 className="sr-only">Gate to gate</h2>
+      <ol>
+        {steps.map(([m, place, done, due], i) => (
+          <li key={done} className="relative flex items-baseline gap-3 pb-4 last:pb-0">
+            {i < steps.length - 1 && <span aria-hidden="true" className={`absolute left-[5px] top-4 h-full w-0.5 ${i < last ? "bg-good" : "bg-line"}`} />}
+            <span aria-hidden="true" className={`relative top-0.5 size-3 shrink-0 rounded-full border-2 ${i <= last ? "border-good bg-good" : "border-faint bg-canvas"}`} />
+            <span className={`flex-1 ${m.happened ? "" : "text-subtle"}`}>{i <= last ? done : due}</span>
+            <span>
+              {time(m.latest!, place!.tz)} {!m.happened && <span className="text-sm text-faint">est.</span>}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
 
 function Stop({ place, moment, verb, done, shift = 0, baggage, cancelled }: { place: Place | null; moment: Moment; verb: string; done: string; shift?: number; baggage?: string | null; cancelled: boolean }) {
   if (!place) return null;

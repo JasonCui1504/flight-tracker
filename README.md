@@ -9,6 +9,7 @@ Type a flight number and see its date, departure and arrival times, delays, term
 | Times, delays, gates, baggage claim | [FlightAware AeroAPI](https://www.flightaware.com/commercial/aeroapi/) | Billed per lookup, with a free monthly allowance. Check their page for current prices. |
 | Where the plane is | [adsb.fi](https://adsb.fi), then [adsb.lol](https://adsb.lol) | Free, personal use |
 | The path flown | [adsb.lol](https://adsb.lol) recordings (ODbL), then FlightAware | Free, with a daily limit shared by everyone on the same server address; FlightAware's costs about $0.012, once per flight |
+| Saved flights, alerts, the view code | [Upstash](https://upstash.com) Redis (storage) and QStash (the timer) | Free plan |
 | Past performance by route | [US Bureau of Transportation Statistics](https://www.transtats.bts.gov/ontime/) | Free, public domain |
 
 Each FlightAware lookup is paid for by the site's owner, so times and gates only show on devices where the access code has been entered. Everyone else sees only the live position.
@@ -23,6 +24,7 @@ FlightAware's Personal plan has $5 of free use a month but no spending cap of it
 - At **$4.50** it stops looking up times and gates until next month. The map and live position are free and keep working. The last 50 cents is a cushion, because FlightAware's figure can be 10 minutes behind.
 - Recorded paths from FlightAware stop earlier, at $3. The map then draws the direct line.
 - If it can't read the figure, it doesn't spend.
+- A saved flight costs about 15 cents to follow from the day before until it reaches the gate (about 27 lookups), plus 2 cents if it was saved more than a day and a half ahead.
 - The bottom of the page shows what's been used.
 
 It can only stop this site. Anything else using the same FlightAware account can still spend, though the site counts that too.
@@ -37,6 +39,19 @@ A lookup costs about $0.005, and answers are shared and reused: for hours when a
    - `FLIGHTAWARE_API_KEY`: the key from step 1.
    - `FLIGHTS_ACCESS_CODE`: a long passphrase of your own. Without it the key is never used.
 4. Project → Settings → Domains → add `flights.jascui.com`, then add the DNS record Vercel shows (a `CNAME` for `flights`).
+
+## Saved flights, alerts and sharing
+
+My flights (`/saved`) needs two free Upstash products connected to the Vercel project, from its Storage tab. They fill in their own variables; redeploy afterwards.
+
+1. **Upstash for Redis** keeps the list, the phones that get alerts and the view code (`KV_REST_API_URL`, `KV_REST_API_TOKEN`).
+2. **Upstash QStash** is the timer that has flights checked while the site is closed (`QSTASH_TOKEN`, `QSTASH_URL`). Without it the list works, but there are no alerts.
+
+The timer calls `/api/watch` every five minutes, only while there are saved flights. Most calls spend nothing: `nextCheck` in `lib/saved.ts` decides when FlightAware is asked. `news` in the same file decides what's worth an alert.
+
+On an iPhone, alerts only work once the site is added to the Home Screen and opened from there.
+
+Two codes: the access code (yours) can do everything. The view code, made on My flights, shows the saved flights and follows them live. It can't change anything, look up other flights in FlightAware or get alerts, and it stops working when you press Stop sharing.
 
 ## Updating the past-performance records
 

@@ -1,0 +1,351 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { arrival, delayMinutes, departure, type Flight } from "@/lib/flight";
+import { span, time } from "@/lib/format";
+import { upcoming, type Saved, type SavedReply } from "@/lib/saved";
+import { alertState, startAlerts, stopAlerts, type AlertState } from "../alerts";
+import { api, ApiError, readCode, saveCode } from "../code";
+import RouteMap from "../RouteMap";
+import { action, field, Shell } from "../ui";
+import Unlock from "../Unlock";
+
+const dayName = (date: string) => new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(Date.parse(`${date}T00:00:00Z`));
+
+/** Today, as this device's calendar has it. */
+const today = () => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+export default function SavedFlights() {
+  const [data, setData] = useState<SavedReply | null>(null);
+  const [trouble, setTrouble] = useState<{ message: string; status: number } | null>(null);
+  const [wrong, setWrong] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  // A shared link ends in #code=…, which browsers keep to themselves. A code already on this device goes first.
+  const shared = useRef<string | null>(null);
+
+  const load = useCallback(async () => {
+    const fromLink = new URLSearchParams(location.hash.slice(1)).get("code");
+    if (fromLink) {
+      shared.current = fromLink;
+      window.history.replaceState(null, "", location.pathname);
+    }
+    try {
+      if (shared.current && !readCode()) saveCode(shared.current);
+      const ask = () => api<SavedReply>("saved");
+      setData(
+        await ask().catch((e) => {
+          if (!(e instanceof ApiError && e.status === 401 && shared.current && shared.current !== readCode())) throw e;
+          saveCode(shared.current);
+          return ask();
+        }),
+      );
+      setTrouble(null);
+    } catch (e) {
+      const status = e instanceof ApiError ? e.status : 0;
+      if (status === 401 && readCode()) {
+        saveCode(null);
+        shared.current = null;
+        setData(null);
+        setWrong(true);
+      }
+      setTrouble({ message: e instanceof Error ? e.message : "Something went wrong.", status });
+    }
+    setNow(Date.now());
+  }, []);
+
+  useEffect(() => {
+     
+    load();
+    const again = () => !document.hidden && load();
+    const t = setInterval(again, 60_000);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [load]);
+
+  const next = data?.flights.find((s) => s.flight && s.flight.phase !== "arrived" && s.flight.phase !== "cancelled")?.flight ?? null;
+  const locked = trouble?.status === 401;
+
+  return (
+    <Shell here="/saved" map={<RouteMap key={next?.id ?? "none"} from={next?.from ?? null} to={next?.to ?? null} plane={null} estimated={false} track={null} label={next ? `Map of ${next.ident}, your next flight` : "Map of the world"} />}>
+      <h1 className="sr-only">My flights</h1>
+      {!data && !trouble && <p className="mt-2 text-faint">Loading your flights…</p>}
+      {trouble && !locked && (
+        <p role="alert" className="mt-2 text-bad">
+          {trouble.message}
+        </p>
+      )}
+      {locked && (
+        <Unlock
+          what="Your saved flights are locked."
+          wrong={wrong}
+          onCode={async (c) => {
+            setWrong(false);
+            saveCode(c);
+            await load();
+          }}
+        />
+      )}
+      {data && !locked && (
+        <>
+          {data.viewer ? <p className="text-sm text-subtle">Shared with you, to view only. Tap a flight to follow it.</p> : <AddFlight onAdded={load} />}
+          {data.paused && <p className="mt-4 text-sm text-late">{data.paused}</p>}
+          {data.flights.length === 0 ? (
+            <p className="mt-6 text-subtle">{data.viewer ? "There are no upcoming flights right now." : "No flights saved yet. Add one above and it stays here until a day after it lands."}</p>
+          ) : (
+            <ul className="mt-5 flex flex-col gap-3">
+              {data.flights.map((s) => (
+                <Card key={s.id} saved={s} now={now} onRemoved={data.viewer ? null : load} />
+              ))}
+            </ul>
+          )}
+          {!data.viewer && (
+            <>
+              <Alerts ready={data.alerts} timer={data.timer} />
+              <Share />
+            </>
+          )}
+        </>
+      )}
+    </Shell>
+  );
+}
+
+function AddFlight({ onAdded }: { onAdded: () => Promise<void> }) {
+  const [number, setNumber] = useState("");
+  const [date, setDate] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api("saved", "POST", { number, date });
+      setNumber("");
+      setDate("");
+      await onAdded();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't save it. Try again.");
+    }
+    setBusy(false);
+  };
+  return (
+    <form onSubmit={submit}>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="flex min-w-0 flex-col gap-1 text-sm text-subtle">
+          Flight number
+          <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="UA1450" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} maxLength={40} className={`${field} w-full flex-none`} />
+        </label>
+        <label className="flex min-w-0 flex-col gap-1 text-sm text-subtle">
+          Day it leaves
+          <input type="date" value={date} min={today()} onChange={(e) => setDate(e.target.value)} className={`${field} w-full flex-none appearance-none`} suppressHydrationWarning />
+        </label>
+      </div>
+      <button disabled={busy || !number.trim() || !date} className={`${action} mt-3 w-full`}>
+        {busy ? "Saving…" : "Save flight"}
+      </button>
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-bad">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function status(f: Flight, now: number): { text: string; tone: string } {
+  const at = (iso: string | null, place: Flight["from"]) => (iso && place ? time(iso, place.tz) : "");
+  const dep = departure(f);
+  switch (f.phase) {
+    case "cancelled":
+      return { text: "Cancelled", tone: "text-bad" };
+    case "arrived":
+      return { text: `At the gate since ${at(f.in.latest, f.to)}`, tone: "text-good" };
+    case "landed":
+      return { text: `Landed at ${at(f.on.latest, f.to)}`, tone: "text-good" };
+    case "air":
+      return { text: `In the air, lands about ${at(f.on.latest, f.to)}`, tone: "text-good" };
+    case "taxiing":
+      return { text: `Left the gate at ${at(f.out.latest, f.from)}`, tone: "text-good" };
+  }
+  const late = delayMinutes(dep) ?? 0;
+  const wait = upcoming(dep.latest ? Date.parse(dep.latest) - now : 0);
+  return late >= 15 ? { text: `${wait}, delayed ${span(late * 60_000)}`, tone: "text-late" } : { text: wait, tone: "text-subtle" };
+}
+
+function Card({ saved: s, now, onRemoved }: { saved: Saved; now: number; onRemoved: (() => Promise<void>) | null }) {
+  const [busy, setBusy] = useState(false);
+  const f = s.flight;
+  const dep = f && departure(f);
+  const arr = f && arrival(f);
+  const near = Date.parse(`${s.date}T00:00:00Z`) - now < 2 * 86_400_000;
+  const about = f ? status(f, now) : { text: near ? "Times aren't posted yet" : "Times appear about two days before", tone: "text-faint" };
+  const remove = async () => {
+    setBusy(true);
+    await api(`saved?id=${encodeURIComponent(s.id)}`, "DELETE").catch(() => {});
+    await onRemoved?.();
+    setBusy(false);
+  };
+  const body = (
+    <>
+      <p className="text-sm text-subtle">
+        <span className="font-semibold text-prose">{s.ident}</span> · {dayName(s.date)}
+      </p>
+      {f?.from && f.to && (
+        <p className="mt-1 text-xl font-semibold">
+          {f.from.code} <span className="font-normal text-faint">to</span> {f.to.code}
+        </p>
+      )}
+      {f && dep?.latest && arr?.latest && f.from && f.to && (
+        <p className="mt-0.5 text-sm text-subtle">
+          {time(dep.latest, f.from.tz)} to {time(arr.latest, f.to.tz)}
+          {f.from.gate && `, Gate ${f.from.gate}`}
+        </p>
+      )}
+      <p className={`mt-1.5 text-sm ${about.tone}`}>{about.text}</p>
+    </>
+  );
+  return (
+    <li className="flex rounded-xl border border-line bg-surface">
+      {near ? (
+        <Link href={`/?f=${encodeURIComponent(s.ident)}&d=${s.date}`} className="min-w-0 flex-1 rounded-xl p-4 hover:bg-lift">
+          {body}
+        </Link>
+      ) : (
+        <div className="min-w-0 flex-1 p-4">{body}</div>
+      )}
+      {onRemoved && (
+        <button onClick={remove} disabled={busy} aria-label={`Remove ${s.ident} on ${dayName(s.date)}`} className="shrink-0 cursor-pointer self-start px-4 py-4 text-sm text-faint hover:text-prose disabled:opacity-60">
+          Remove
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** Alerts for this phone or computer. */
+function Alerts({ ready, timer }: { ready: boolean; timer: number | null }) {
+  const [state, setState] = useState<AlertState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    alertState().then((s) => live && setState(s));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const flip = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      setState(state === "on" ? await stopAlerts() : await startAlerts());
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "This browser couldn't switch alerts on. Try again.");
+    }
+    setBusy(false);
+  };
+  const help: Record<AlertState, string> = {
+    on: "This device hears when your saved flights leave the gate, take off, land and arrive, and about delays, gate changes and cancellations.",
+    off: "Hear when your saved flights leave the gate, take off, land and arrive, even with this page closed.",
+    blocked: "Alerts are blocked for this site. Allow notifications for it in your device's settings, then come back.",
+    install: "To get alerts on an iPhone or iPad, open this page in Safari, tap Share, then Add to Home Screen. Open Flights from there and switch alerts on.",
+    unsupported: "This browser can't show alerts.",
+  };
+  return (
+    <section className="mt-8 border-t border-line pt-5">
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="font-medium">Alerts on this device</h2>
+        {ready && (state === "on" || state === "off") && (
+          <button role="switch" aria-checked={state === "on"} aria-label="Alerts on this device" onClick={flip} disabled={busy} className={`relative h-8 w-14 shrink-0 cursor-pointer rounded-full border transition-colors disabled:opacity-60 ${state === "on" ? "border-good bg-good" : "border-faint bg-surface"}`}>
+            <span className={`absolute top-1 size-[22px] rounded-full transition-[left] ${state === "on" ? "left-7 bg-canvas" : "left-1 bg-subtle"}`} />
+          </button>
+        )}
+      </div>
+      <p className="mt-2 text-sm leading-relaxed text-faint">{ready ? state && help[state] : "Alerts aren't set up yet. In Vercel, connect Upstash QStash to this project, then redeploy."}</p>
+      {ready &&
+        timer !== null &&
+        (timer > 20 * 60_000 ? (
+          <p className="mt-2 text-sm text-late">The background check isn&apos;t reaching the site, so alerts may only come while this page is open.</p>
+        ) : (
+          state === "on" && <p className="mt-2 text-sm text-faint">Last background check: {timer < 60_000 ? "just now" : `${span(timer)} ago`}</p>
+        ))}
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-bad">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** A code for someone else, to see these flights but not change them. */
+function Share() {
+  const [code, setCode] = useState<string | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    let live = true;
+    api<{ code: string | null }>("share").then(
+      (r) => live && setCode(r.code),
+      () => live && setCode(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const change = async (method: "POST" | "DELETE") => {
+    setBusy(true);
+    setNote("");
+    try {
+      setCode((await api<{ code: string | null }>("share", method)).code);
+      if (method === "DELETE") setNote("Sharing is off. The old code no longer works.");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "That didn't work. Try again.");
+    }
+    setBusy(false);
+  };
+  const copy = async (text: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNote(`${what} copied`);
+    } catch {
+      setNote("Couldn't copy it. Press and hold the code to copy it yourself.");
+    }
+  };
+  const small = "h-11 cursor-pointer rounded-lg border border-line bg-surface px-4 text-sm font-medium hover:bg-lift disabled:opacity-60";
+  return (
+    <section className="mt-6 border-t border-line pt-5">
+      <h2 className="font-medium">Share your flights</h2>
+      <p className="mt-2 text-sm leading-relaxed text-faint">Anyone with this code can see your saved flights and follow them live. They can&apos;t add or remove any.</p>
+      {code ? (
+        <>
+          <p className="mt-3 select-all font-mono text-lg tracking-wider">{code}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button onClick={() => copy(`${location.origin}/saved#code=${code}`, "Link")} className={small}>
+              Copy link
+            </button>
+            <button onClick={() => copy(code, "Code")} className={small}>
+              Copy code
+            </button>
+            <button onClick={() => change("DELETE")} disabled={busy} className={small}>
+              Stop sharing
+            </button>
+          </div>
+        </>
+      ) : (
+        <button onClick={() => change("POST")} disabled={busy || code === undefined} className={`${small} mt-3`}>
+          Make a view code
+        </button>
+      )}
+      <p role="status" className="mt-2 min-h-5 text-sm text-subtle">
+        {note}
+      </p>
+    </section>
+  );
+}

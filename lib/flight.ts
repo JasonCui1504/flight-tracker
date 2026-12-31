@@ -43,6 +43,8 @@ export type FlightReply = {
   level: "full" | "basic";
   /** Full details exist but need the access code. */
   locked: boolean;
+  /** Asked with the view code, which only covers the owner's saved flights. */
+  viewer?: boolean;
   /** How old the answer is, in milliseconds: it may be a shared one. */
   age: number;
   /** Dollars of FlightAware used this month, as of this answer, and where the site stops. Full answers only. */

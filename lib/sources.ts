@@ -111,6 +111,34 @@ export async function aeroFlights(q: Pick<Query, "ident" | "icao" | "airline">, 
     });
 }
 
+type Timetable = { scheduled?: { ident: string; ident_icao?: string | null; ident_iata?: string | null; actual_ident?: string | null; actual_ident_iata?: string | null; aircraft_type?: string | null; scheduled_out: string; scheduled_in: string; origin: string; origin_icao?: string | null; origin_iata?: string | null; destination: string; destination_icao?: string | null; destination_iata?: string | null }[] };
+
+/** The flights planned under this number around this day (one page: one billed query). */
+export async function aeroSchedule(q: Pick<Query, "ident" | "icao" | "airline">, date: string, key: string): Promise<Flight[]> {
+  const day = (n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  // The day at the airport can start 14 hours before, and end 12 after, the day in UTC.
+  const query = new URLSearchParams({ airline: q.icao.slice(0, 3), flight_number: q.icao.slice(3).replace(/\D/g, ""), include_codeshares: "true", max_pages: "1" });
+  const r = await get(`https://aeroapi.flightaware.com/aeroapi/schedules/${day(-1)}/${day(2)}?${query}`, { "x-apikey": key });
+  if (!r.ok) throw new Error(`schedules ${r.status}`);
+  const { scheduled = [] } = (await r.json()) as Timetable;
+  return scheduled.map((s) => ({
+    ...fromAero({
+      ident: s.ident,
+      ident_iata: s.ident_iata,
+      ident_icao: s.ident_icao,
+      fa_flight_id: `plan-${s.scheduled_out}`,
+      aircraft_type: s.aircraft_type,
+      origin: { code: s.origin, code_iata: s.origin_iata, code_icao: s.origin_icao },
+      destination: { code: s.destination, code_iata: s.destination_iata, code_icao: s.destination_icao },
+      scheduled_out: s.scheduled_out,
+      scheduled_in: s.scheduled_in,
+    }),
+    ident: q.ident,
+    airline: q.airline?.name ?? "",
+    operatedAs: s.actual_ident && s.actual_ident !== s.ident ? (s.actual_ident_iata ?? s.actual_ident) : null,
+  }));
+}
+
 /** A flight's recorded path. Billed once per call, however long the path is. Null: FlightAware has none. */
 export async function aeroTrack(id: string, key: string): Promise<Track | null> {
   const r = await get(`https://aeroapi.flightaware.com/aeroapi/flights/${encodeURIComponent(id)}/track`, { "x-apikey": key });
