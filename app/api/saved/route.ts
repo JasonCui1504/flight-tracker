@@ -6,19 +6,16 @@ import { forOwner, forViewers } from "@/lib/owner";
 import { flightOn } from "@/lib/paid";
 import { toldOf, type Saved, type SavedReply } from "@/lib/saved";
 import { putSaved, removeSaved, savedFlights } from "@/lib/store";
-import { hasTimer, setTimer, siteFor, timerHeard } from "@/lib/timer";
+import { hasTimer, timerAge } from "@/lib/timer";
 import { watch } from "@/lib/watch";
 
 const DAY = 86_400_000;
 const MOST = 40;
 
-const timer = (on: boolean, request: Request) => setTimer(on, siteFor(request)).catch((e) => console.error("timer:", e));
-
-export const GET = forViewers(async (request, who) => {
+export const GET = forViewers(async (_, who) => {
   const { flights, paused } = await watch();
   if (who === "viewer") return Response.json({ flights, viewer: true, alerts: false, timer: null, paused } satisfies SavedReply, noStore);
-  await timer(flights.length > 0, request);
-  const reply: SavedReply = { flights, viewer: false, alerts: hasTimer(), timer: hasTimer() && flights.length ? Date.now() - (await timerHeard()) : null, paused };
+  const reply: SavedReply = { flights, viewer: false, alerts: hasTimer(), timer: hasTimer() && flights.length ? await timerAge() : null, paused };
   return Response.json(reply, noStore);
 });
 
@@ -47,13 +44,11 @@ export const POST = forOwner(async (request) => {
   if (!found.flight && found.checked && day < Date.now() + 1.5 * DAY) return bad(`There's no ${q.ident} leaving on that day. Check the number and the date.`, 404);
   const saved: Saved = { id, ident: q.ident, icao: q.icao, date, flight: found.flight, checked: found.checked, told: found.flight && toldOf(found.flight) };
   await putSaved(saved);
-  await timer(true, request);
   return Response.json({ saved }, noStore);
 });
 
 export const DELETE = forOwner(async (request) => {
   const id = new URL(request.url).searchParams.get("id") ?? "";
   if (id) await removeSaved(id);
-  await timer((await savedFlights()).length > 0, request);
   return Response.json({ ok: true }, noStore);
 });

@@ -16,7 +16,7 @@ export function validEndpoint(endpoint: unknown): endpoint is string {
 }
 
 /** The key pair that signs the alerts, made on first use. */
-export const pushKeys = async () => JSON.parse(await lasting("flights:push-keys", () => JSON.stringify(webpush.generateVAPIDKeys()))) as { publicKey: string; privateKey: string };
+export const pushKeys = async () => JSON.parse(await lasting("push-keys", () => JSON.stringify(webpush.generateVAPIDKeys()))) as { publicKey: string; privateKey: string };
 
 export async function push(d: Device, message: Message): Promise<void> {
   await webpush.sendNotification({ endpoint: d.endpoint, keys: { p256dh: d.p256dh, auth: d.auth } }, JSON.stringify(message), {

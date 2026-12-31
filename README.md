@@ -9,7 +9,7 @@ Type a flight number and see its date, departure and arrival times, delays, term
 | Times, delays, gates, baggage claim | [FlightAware AeroAPI](https://www.flightaware.com/commercial/aeroapi/) | Billed per lookup, with a free monthly allowance. Check their page for current prices. |
 | Where the plane is | [adsb.fi](https://adsb.fi), then [adsb.lol](https://adsb.lol) | Free, personal use |
 | The path flown | [adsb.lol](https://adsb.lol) recordings (ODbL), then FlightAware | Free, with a daily limit shared by everyone on the same server address; FlightAware's costs about $0.012, once per flight |
-| Saved flights, alerts, the view code | [Upstash](https://upstash.com) Redis (storage) and QStash (the timer) | Free plan |
+| Saved flights, alerts, the view code | [Turso](https://turso.tech) (storage) and GitHub Actions (the timer) | Free |
 | Past performance by route | [US Bureau of Transportation Statistics](https://www.transtats.bts.gov/ontime/) | Free, public domain |
 
 Each FlightAware lookup is paid for by the site's owner, so times and gates only show on devices where the access code has been entered. Everyone else sees only the live position.
@@ -42,12 +42,12 @@ A lookup costs about $0.005, and answers are shared and reused: for hours when a
 
 ## Saved flights, alerts and sharing
 
-My flights (`/saved`) needs two free Upstash products connected to the Vercel project, from its Storage tab. They fill in their own variables; redeploy afterwards.
+My flights (`/saved`) keeps its list, the phones that get alerts and the view code in a Turso database, in one table called `flights_store`. The site makes the table itself. Add to the Vercel project, then redeploy:
 
-1. **Upstash for Redis** keeps the list, the phones that get alerts and the view code (`KV_REST_API_URL`, `KV_REST_API_TOKEN`).
-2. **Upstash QStash** is the timer that has flights checked while the site is closed (`QSTASH_TOKEN`, `QSTASH_URL`). Without it the list works, but there are no alerts.
+- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: from the database's page in Turso.
+- `CRON_SECRET`: any long random value. Add the same value to the GitHub repository as an Actions secret with the same name. Without it the list works, but there are no alerts with the site closed.
 
-The timer calls `/api/watch` every five minutes, only while there are saved flights. Most calls spend nothing: `nextCheck` in `lib/saved.ts` decides when FlightAware is asked. `news` in the same file decides what's worth an alert.
+`.github/workflows/flight-alerts.yml` is the timer: it calls `/api/watch` about every five minutes. GitHub can run it late, and pauses it after 60 days without activity in the repository. Most calls spend nothing: `nextCheck` in `lib/saved.ts` decides when FlightAware is asked. `news` in the same file decides what's worth an alert.
 
 On an iPhone, alerts only work once the site is added to the Home Screen and opened from there.
 

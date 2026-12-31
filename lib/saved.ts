@@ -22,7 +22,7 @@ export type SavedReply = {
   /** Whether alerts can be sent while the site is closed. */
   alerts: boolean;
   /** How long ago the background timer last called, in ms; null when it has nothing to do. */
-  timer: number | null;
+  timer: number | "never" | null;
   paused?: string;
 };
 

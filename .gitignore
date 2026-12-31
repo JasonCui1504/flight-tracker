@@ -46,3 +46,4 @@ next-env.d.ts
 
 # US on-time records, downloaded by scripts/build-history.mjs
 /.history-cache/
+/local.db*

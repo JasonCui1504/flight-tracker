@@ -1,19 +1,19 @@
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { access, noStore } from "./access";
-import { hasStore, redis } from "./store";
+import { getValue, hasStore, removeValue, setValue } from "./store";
 
 // Two kinds of code. The access code (FLIGHTS_ACCESS_CODE) is the owner's. The
 // view code is one the owner makes on My flights to give away: it shows their
 // saved flights and follows them live, and nothing else.
 
-const VIEW = "flights:view-code";
+const VIEW = "view-code";
 const LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // without 0/O and 1/I/L
 
-export const viewCode = () => redis<string | null>("GET", VIEW);
-export const stopSharing = () => redis("DEL", VIEW);
+export const viewCode = () => getValue(VIEW);
+export const stopSharing = () => removeValue(VIEW);
 export async function newViewCode(): Promise<string> {
   const code = Array.from({ length: 12 }, (_, i) => (i && i % 4 === 0 ? "-" : "") + LETTERS[randomInt(LETTERS.length)]).join("");
-  await redis("SET", VIEW, code);
+  await setValue(VIEW, code);
   return code;
 }
 
@@ -40,7 +40,7 @@ const guarded = (viewers: boolean, handle: (request: Request, who: "owner" | "vi
     const who = await role(request);
     if (!who) return no(given ? "That code isn't right." : "Locked", 401);
     if (who === "viewer" && !viewers) return no("Your code is for viewing only.", 403);
-    if (!hasStore()) return no("Saving isn't set up yet. In Vercel, open this project's Storage tab and connect Upstash for Redis, then redeploy.", 503);
+    if (!hasStore()) return no("Saving isn't set up yet. In Vercel, add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN to this project, then redeploy.", 503);
     return await handle(request, who);
   } catch (e) {
     console.error(new URL(request.url).pathname, e);

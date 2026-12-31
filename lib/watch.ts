@@ -13,14 +13,14 @@ export async function watch(): Promise<{ flights: Saved[]; paused?: string }> {
   const now = Date.now();
   const list = await savedFlights();
   const gone = list.filter((s) => finished(s, now));
-  if (gone.length) await removeSaved(...gone.map((s) => s.id));
+  await Promise.all(gone.map((s) => removeSaved(s.id)));
   const flights = list.filter((s) => !gone.includes(s)).sort((a, b) => (when(a) < when(b) ? -1 : 1));
 
   let paused: string | undefined;
   // The timer isn't exact, so a minute early counts as due.
   const due = flights.map((s, i) => ({ s, i })).filter(({ s }) => nextCheck(s, now) - MIN <= now);
   // One at a time, or the timer and an open page would each send the same news.
-  if (due.length && (await lock("flights:watching", 55))) {
+  if (due.length && (await lock("watching", 55))) {
     try {
       for (const { s, i } of due) {
         try {
@@ -40,7 +40,7 @@ export async function watch(): Promise<{ flights: Saved[]; paused?: string }> {
         }
       }
     } finally {
-      await unlock("flights:watching");
+      await unlock("watching");
     }
   }
   return { flights, paused };

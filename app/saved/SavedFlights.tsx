@@ -229,7 +229,7 @@ function Card({ saved: s, now, onRemoved }: { saved: Saved; now: number; onRemov
 }
 
 /** Alerts for this phone or computer. */
-function Alerts({ ready, timer }: { ready: boolean; timer: number | null }) {
+function Alerts({ ready, timer }: { ready: boolean; timer: SavedReply["timer"] }) {
   const [state, setState] = useState<AlertState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -267,11 +267,13 @@ function Alerts({ ready, timer }: { ready: boolean; timer: number | null }) {
           </button>
         )}
       </div>
-      <p className="mt-2 text-sm leading-relaxed text-faint">{ready ? state && help[state] : "Alerts aren't set up yet. In Vercel, connect Upstash QStash to this project, then redeploy."}</p>
+      <p className="mt-2 text-sm leading-relaxed text-faint">{ready ? state && help[state] : "Alerts aren't set up yet. Add CRON_SECRET in Vercel and in GitHub, then redeploy."}</p>
       {ready &&
         timer !== null &&
-        (timer > 20 * 60_000 ? (
-          <p className="mt-2 text-sm text-late">The background check isn&apos;t reaching the site, so alerts may only come while this page is open.</p>
+        (timer === "never" ? (
+          <p className="mt-2 text-sm text-late">The background check hasn&apos;t run yet, so alerts only come while this page is open. It needs CRON_SECRET in GitHub too.</p>
+        ) : timer > 60 * 60_000 ? (
+          <p className="mt-2 text-sm text-late">The background check hasn&apos;t reached the site for {span(timer)}, so alerts may only come while this page is open.</p>
         ) : (
           state === "on" && <p className="mt-2 text-sm text-faint">Last background check: {timer < 60_000 ? "just now" : `${span(timer)} ago`}</p>
         ))}
