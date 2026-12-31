@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+/* Same palette as travel.jascui.com, plus status colours. */
+:root {
+  color-scheme: dark;
+  --canvas: #0d1110;
+  --surface: #141c17;
+  --lift: #1c2820;
+  --line: #2a3930;
+  --prose: #deeade;
+  --subtle: #b0c8b8;
+  --faint: #8aa498;
+  --good: #7fd49a;
+  --late: #f2b45c;
+  --bad: #f28b7d;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-lift: var(--lift);
+  --color-line: var(--line);
+  --color-prose: var(--prose);
+  --color-subtle: var(--subtle);
+  --color-faint: var(--faint);
+  --color-good: var(--good);
+  --color-late: var(--late);
+  --color-bad: var(--bad);
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--prose);
+  font-variant-numeric: tabular-nums;
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+:focus-visible {
+  outline: 2px solid var(--good);
+  outline-offset: 2px;
+}

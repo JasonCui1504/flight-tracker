@@ -1,0 +1,422 @@
+"use client";
+
+import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { arrival, delayMinutes, departure, estimatePosition, pickFlight, refreshDelay, type Flight, type FlightReply, type Moment, type Place, type Position } from "@/lib/flight";
+import { dayShift, longDate, shortDate, span, time, zoneName } from "@/lib/format";
+import RouteMap from "./RouteMap";
+
+const CODE_KEY = "flights-code";
+const POSITION_EVERY = 15_000;
+
+const readCode = () => {
+  try {
+    return localStorage.getItem(CODE_KEY);
+  } catch {
+    return null;
+  }
+};
+const saveCode = (code: string | null) => {
+  try {
+    if (code) localStorage.setItem(CODE_KEY, code);
+    else localStorage.removeItem(CODE_KEY);
+  } catch {
+    // Private browsing: the code just isn't remembered.
+  }
+};
+
+type Loaded = FlightReply & { number: string; at: number };
+type Problem = { number: string; message: string; badCode?: boolean };
+
+export default function Tracker() {
+  const number = useSearchParams().get("f") ?? "";
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [fix, setFix] = useState<{ callsign: string; position: Position | null } | null>(null);
+  const code = useRef<string | null>(null);
+  const latest = useRef(0);
+
+  const load = useCallback(async (wanted: string) => {
+    const turn = ++latest.current;
+    code.current ??= readCode();
+    const ask = () => fetch(`/api/flight?number=${encodeURIComponent(wanted)}`, { headers: code.current ? { "x-flights-code": code.current } : {} });
+    try {
+      let r = await ask();
+      let badCode = false;
+      if (r.status === 401) {
+        badCode = true;
+        code.current = null;
+        saveCode(null);
+        r = await ask();
+      }
+      const body = await r.json();
+      if (turn !== latest.current) return;
+      if (!r.ok) throw new Error(body.error);
+      if (code.current && body.level === "full") saveCode(code.current);
+      setLoaded({ ...(body as FlightReply), number: wanted, at: Date.now() });
+      setProblem(badCode ? { number: wanted, message: "That access code isn't right.", badCode } : null);
+    } catch (e) {
+      if (turn !== latest.current) return;
+      const offline = e instanceof TypeError || e instanceof SyntaxError;
+      setProblem({ number: wanted, message: offline || !(e instanceof Error) ? "Couldn't reach the site. Check your connection and try again." : e.message });
+    }
+    setNow(Date.now());
+  }, []);
+
+  useEffect(() => {
+    if (number) load(number);
+  }, [number, load]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const data = loaded?.number === number ? loaded : null;
+  const trouble = problem?.number === number ? problem : null;
+  const waiting = Boolean(number) && !data && !trouble;
+  const flight = useMemo(() => {
+    if (!data) return null;
+    return data.flights.find((f) => f.id === chosen) ?? pickFlight(data.flights, data.at);
+  }, [data, chosen]);
+
+  // Ask again when this flight is due another look, but only while someone's looking.
+  const tried = data?.at ?? 0;
+  useEffect(() => {
+    if (!flight || data?.level !== "full") return;
+    let last = tried;
+    const check = () => {
+      if (document.hidden || Date.now() - last < refreshDelay(flight, Date.now())) return;
+      last = Date.now();
+      load(number);
+    };
+    const t = setInterval(check, 20_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [flight, data?.level, tried, number, load]);
+
+  // Follow the aircraft. Without times we can't tell whether it's flying, so just look.
+  const callsign = flight && (flight.phase === "air" || flight.phase === "unknown") ? flight.callsign : null;
+  useEffect(() => {
+    if (!callsign) return;
+    let live = true;
+    let next = 0;
+    const look = async () => {
+      if (!live || document.hidden || Date.now() < next) return;
+      next = Date.now() + POSITION_EVERY - 1000;
+      try {
+        const r = await fetch(`/api/position?callsign=${encodeURIComponent(callsign)}`);
+        if (!r.ok) throw new Error();
+        const { position } = (await r.json()) as { position: Position | null };
+        if (!position) next = Date.now() + 60_000;
+        if (live) setFix({ callsign, position });
+      } catch {
+        next = Date.now() + 60_000;
+        // Keep the last fix; its age is shown, and it's dropped once it's old.
+        if (live) setFix((old) => (old?.callsign === callsign ? old : { callsign, position: null }));
+      }
+    };
+    look();
+    const t = setInterval(look, POSITION_EVERY);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      live = false;
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [callsign]);
+
+  const looked = Boolean(callsign && fix?.callsign === callsign);
+  const heard = looked && fix?.position && now - Date.parse(fix.position.at) < 5 * 60_000 ? fix.position : null;
+  const guess = flight && !heard && looked ? estimatePosition(flight, now) : null;
+  const plane = heard ?? guess;
+
+  const search = (typed: string) => {
+    const f = typed.trim().toUpperCase().replace(/\s+/g, " ");
+    if (!f) return;
+    setChosen(null);
+    if (f === number) load(f);
+    else window.history.pushState(null, "", `?f=${encodeURIComponent(f)}`);
+  };
+
+  const label = flight ? `Map of ${flight.ident} from ${flight.from?.city || flight.from?.code} to ${flight.to?.city || flight.to?.code}` : "Map of the world";
+
+  return (
+    <main className="lg:grid lg:h-dvh lg:grid-cols-[26rem_minmax(0,1fr)]">
+      <div className="sticky top-0 h-[42svh] lg:relative lg:order-2 lg:h-dvh">
+        <RouteMap key={`${flight?.from?.code}-${flight?.to?.code}`} from={flight?.from ?? null} to={flight?.to ?? null} plane={plane} estimated={!heard} label={label} />
+      </div>
+
+      <div className="relative z-10 -mt-4 min-h-[calc(58svh+1rem)] rounded-t-2xl border-t border-line bg-canvas px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 lg:order-1 lg:mt-0 lg:flex lg:h-dvh lg:min-h-0 lg:flex-col lg:overflow-y-auto lg:rounded-none lg:border-r lg:border-t-0 lg:px-6">
+        <SearchForm key={number} initial={number} busy={waiting} onSearch={search} />
+
+        {!number && (
+          <p className="mt-5 text-subtle">Enter a flight number to see its times, delays, gates and where the plane is right now.</p>
+        )}
+        {waiting && <p className="mt-6 text-faint">Looking up {number}…</p>}
+        {trouble && !trouble.badCode && (
+          <p role="alert" className="mt-5 text-bad">
+            {trouble.message}
+            {data && " Showing the last update."}
+          </p>
+        )}
+        {data && !flight && (
+          <p className="mt-6 text-subtle">
+            {data.level === "full" ? `No flights numbered ${number} from the past few days or the next two.` : `No known route for ${number}. Check the number and try again.`}
+          </p>
+        )}
+
+        {data && flight && (
+          <>
+            {data.flights.length > 1 && <Dates flights={data.flights} flight={flight} now={now} onPick={setChosen} />}
+            <Details flight={flight} now={now} heard={heard} guessed={Boolean(guess)} looked={looked} />
+          </>
+        )}
+
+        {data?.locked && (
+          <Unlock
+            wrong={Boolean(trouble?.badCode)}
+            onCode={(c) => {
+              code.current = c;
+              return load(number);
+            }}
+          />
+        )}
+        {data && flight && data.level === "basic" && !data.locked && (
+          <p className="mt-6 border-t border-line pt-4 text-sm text-faint">Times, delays and gates aren&apos;t set up on this site yet.</p>
+        )}
+
+        <footer className="mt-8 text-xs leading-relaxed text-faint lg:mt-auto lg:pt-8">
+          {data && data.level === "full" && <>Updated {span(now - data.at) === "0 min" ? "just now" : `${span(now - data.at)} ago`}. </>}
+          {data?.level === "full" ? <>Flight data from <Out href="https://www.flightaware.com">FlightAware</Out>. </> : <>Routes from <Out href="https://www.adsbdb.com">adsbdb</Out>. </>}
+          Live positions from <Out href="https://adsb.fi">adsb.fi</Out> and <Out href="https://airplanes.live">airplanes.live</Out>.
+        </footer>
+      </div>
+    </main>
+  );
+}
+
+const Out = ({ href, children }: { href: string; children: ReactNode }) => (
+  <a href={href} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-prose">
+    {children}
+  </a>
+);
+
+const field = "h-12 min-w-0 flex-1 rounded-lg border border-line bg-surface px-4 text-base text-prose placeholder:text-faint";
+const action = "h-12 shrink-0 cursor-pointer rounded-lg bg-prose px-5 font-semibold text-canvas hover:bg-white disabled:cursor-default disabled:opacity-60";
+
+function SearchForm({ initial, busy, onSearch }: { initial: string; busy: boolean; onSearch: (s: string) => void }) {
+  const [text, setText] = useState(initial);
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur(); // puts a phone's keyboard away
+    onSearch(text);
+  };
+  return (
+    <form onSubmit={submit} className="flex gap-2">
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        aria-label="Flight number"
+        placeholder="Flight number, like UA1"
+        autoCapitalize="characters"
+        autoCorrect="off"
+        autoComplete="off"
+        spellCheck={false}
+        enterKeyHint="search"
+        maxLength={40}
+        className={field}
+      />
+      <button disabled={busy || !text.trim()} className={action}>
+        Track
+      </button>
+    </form>
+  );
+}
+
+function Unlock({ wrong, onCode }: { wrong: boolean; onCode: (code: string) => Promise<void> }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    await onCode(text.trim());
+    setBusy(false);
+  };
+  return (
+    <form onSubmit={submit} className="mt-6 border-t border-line pt-5">
+      <label htmlFor="code" className="text-sm text-subtle">
+        Enter the access code to see times, delays and gates. This device will remember it.
+      </label>
+      <div className="mt-3 flex gap-2">
+        <input id="code" type="password" autoComplete="current-password" value={text} onChange={(e) => setText(e.target.value)} className={field} />
+        <button disabled={busy || !text.trim()} className={action}>
+          Unlock
+        </button>
+      </div>
+      {wrong && (
+        <p role="alert" className="mt-2 text-sm text-bad">
+          That access code isn&apos;t right.
+        </p>
+      )}
+    </form>
+  );
+}
+
+function Dates({ flights, flight, now, onPick }: { flights: Flight[]; flight: Flight; now: number; onPick: (id: string) => void }) {
+  const options = flights
+    .map((f) => ({ f, at: departure(f).scheduled ?? departure(f).latest }))
+    .filter((o): o is { f: Flight; at: string } => o.at !== null)
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const routes = new Set(options.map(({ f }) => `${f.from?.code}${f.to?.code}`));
+  return (
+    <label className="mt-4 flex items-center gap-3 text-sm text-subtle">
+      Date
+      <select value={flight.id} onChange={(e) => onPick(e.target.value)} className="h-11 min-w-0 flex-1 cursor-pointer rounded-lg border border-line bg-surface px-3 text-base text-prose">
+        {options.map(({ f, at }) => (
+          <option key={f.id} value={f.id}>
+            {shortDate(at, f.from?.tz ?? "UTC", now)}, {time(at, f.from?.tz ?? "UTC")}
+            {routes.size > 1 && ` · ${f.from?.code} to ${f.to?.code ?? "?"}`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const lateness = (m: Moment) => {
+  const d = delayMinutes(m);
+  if (d === null) return null;
+  if (d >= 5) return { text: `${span(d * 60_000)} late`, tone: d >= 15 ? "text-late" : "text-subtle" };
+  if (d <= -5) return { text: `${span(-d * 60_000)} early`, tone: "text-good" };
+  return { text: "On time", tone: "text-good" };
+};
+
+function headline(f: Flight, now: number, heard: Position | null, looked: boolean): { title: string; tone: string; note: string } {
+  const until = (m: Moment, verb: string, past: string) => {
+    if (!m.latest) return "";
+    const left = Date.parse(m.latest) - now;
+    return left > 30_000 ? `${verb} in ${span(left)}` : past;
+  };
+  const dep = lateness(departure(f));
+  const arr = lateness(arrival(f));
+  switch (f.phase) {
+    case "cancelled":
+      return { title: "Cancelled", tone: "text-bad", note: "" };
+    case "arrived":
+      return { title: "Arrived", tone: arr?.tone ?? "text-good", note: arr?.text ?? "" };
+    case "landed":
+      return { title: "Landed", tone: arr?.tone ?? "text-good", note: arr ? arr.text : "" };
+    case "air":
+      return { title: until(f.on, "Lands", "Landing"), tone: arr?.tone ?? "text-good", note: arr?.text ?? "In the air" };
+    case "taxiing":
+      return { title: "Left the gate", tone: dep?.tone ?? "text-good", note: until(f.off, "Takes off", "Take-off soon") };
+    case "scheduled": {
+      const late = (delayMinutes(departure(f)) ?? 0) >= 15;
+      return { title: late ? `Delayed ${span(delayMinutes(departure(f))! * 60_000)}` : "On time", tone: late ? "text-late" : "text-good", note: until(departure(f), "Departs", "Due to leave") };
+    }
+    default:
+      return heard
+        ? { title: "In the air now", tone: "text-good", note: "" }
+        : { title: looked ? "Not seen in the air" : "Looking for the plane…", tone: "text-subtle", note: looked ? "It may be on the ground, or out of range of live tracking." : "" };
+  }
+}
+
+function Details({ flight: f, now, heard, guessed, looked }: { flight: Flight; now: number; heard: Position | null; guessed: boolean; looked: boolean }) {
+  const { title, tone, note } = headline(f, now, heard, looked);
+  const dep = departure(f);
+  const arr = arrival(f);
+  const day = dep.scheduled ?? dep.latest;
+  const shift = dep.latest && arr.latest && f.from && f.to ? dayShift(dep.latest, f.from.tz, arr.latest, f.to.tz) : 0;
+  const airborne = f.off.latest && f.on.latest ? Date.parse(f.on.latest) - Date.parse(f.off.latest) : 0;
+
+  const facts: [string, ReactNode][] = [];
+  if (f.off.latest && f.from) facts.push([f.off.happened ? "Took off" : "Take-off", <Clock key="off" m={f.off} tz={f.from.tz} />]);
+  if (f.on.latest && f.to) facts.push([f.on.happened ? "Landed" : "Landing", <Clock key="on" m={f.on} tz={f.to.tz} />]);
+  if (airborne > 0) facts.push(["Time in the air", span(airborne)]);
+  if (heard?.altitude != null) facts.push(["Altitude", `${heard.altitude.toLocaleString("en-US")} ft`]);
+  if (heard?.speed != null) facts.push(["Speed", `${Math.round(heard.speed * 1.15078)} mph`]);
+  if (f.aircraft) facts.push(["Aircraft", f.aircraft]);
+
+  return (
+    <div className="mt-6">
+      <p className="text-subtle">
+        <span className="font-semibold text-prose">{f.ident}</span>
+        {f.airline && ` ${f.airline}`}
+        {day && f.from && ` · ${longDate(day, f.from.tz)}`}
+      </p>
+      <div aria-live="polite">
+        <h1 className={`mt-1 text-3xl font-semibold tracking-tight ${tone}`}>{title}</h1>
+        {note && <p className="mt-1 text-subtle">{note}</p>}
+        {f.diverted && <p className="mt-1 text-late">Diverted from its planned destination</p>}
+      </div>
+
+      <div className="mt-6 border-t border-line">
+        <Stop place={f.from} moment={dep} verb="Departs" done="Departed" cancelled={f.phase === "cancelled"} />
+        <Stop place={f.to} moment={arr} verb="Arrives" done="Arrived" shift={shift} baggage={f.baggage} cancelled={f.phase === "cancelled"} />
+      </div>
+
+      {facts.length > 0 && f.phase !== "cancelled" && (
+        <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3 lg:grid-cols-2">
+          {facts.map(([k, v]) => (
+            <div key={k}>
+              <dt className="text-sm text-faint">{k}</dt>
+              <dd className="mt-0.5">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {guessed && <p className="mt-5 text-sm text-faint">No receiver can hear this plane right now, so its place on the map is estimated from the schedule.</p>}
+    </div>
+  );
+}
+
+const Clock = ({ m, tz }: { m: Moment; tz: string }) => (
+  <>
+    {time(m.latest!, tz)} {!m.happened && <span className="text-sm text-faint">est.</span>}
+  </>
+);
+
+function Stop({ place, moment, verb, done, shift = 0, baggage, cancelled }: { place: Place | null; moment: Moment; verb: string; done: string; shift?: number; baggage?: string | null; cancelled: boolean }) {
+  if (!place) return null;
+  const late = lateness(moment);
+  const changed = moment.scheduled && moment.latest && time(moment.scheduled, place.tz) !== time(moment.latest, place.tz);
+  const spots = [place.terminal && `Terminal ${place.terminal}`, place.gate && `Gate ${place.gate}`, baggage && `Baggage claim ${baggage}`].filter(Boolean);
+  return (
+    <section className="border-b border-line py-5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-2xl font-semibold leading-8">{place.code}</h2>
+          <p className="text-sm text-subtle">{place.city || place.name}</p>
+        </div>
+        {moment.latest && (
+          <div className="shrink-0 text-right">
+            <p className={`text-2xl font-semibold leading-8 ${cancelled ? "text-faint line-through" : ""}`}>
+              <span className="sr-only">{moment.happened ? done : verb} </span>
+              {time(moment.latest, place.tz)}
+              {shift !== 0 && (
+                <span className="ml-1 align-top text-sm text-subtle">
+                  {shift > 0 ? "+" : "−"}
+                  {Math.abs(shift)}
+                  <span className="sr-only"> day</span>
+                </span>
+              )}
+            </p>
+            {!cancelled && (
+              <p className="text-sm text-faint">
+                {changed ? <>Scheduled {time(moment.scheduled!, place.tz)}</> : zoneName(moment.latest, place.tz)}
+                {late && late.text !== "On time" && <span className={late.tone}> · {late.text}</span>}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+      {moment.latest && !cancelled && <p className={`mt-3 ${spots.length ? "font-medium" : "text-sm text-faint"}`}>{spots.length ? spots.join(" · ") : "Gate not posted yet"}</p>}
+    </section>
+  );
+}

@@ -1,0 +1,114 @@
+// The shape the page works with, and the pure logic on it (used by server and browser).
+
+export type Place = {
+  code: string;
+  city: string;
+  name: string;
+  lat: number | null;
+  lon: number | null;
+  tz: string;
+  terminal: string | null;
+  gate: string | null;
+};
+
+/** One moment of a flight: what was planned, and the latest known time (estimated, or actual once `happened`). */
+export type Moment = { scheduled: string | null; latest: string | null; happened: boolean };
+
+export type Phase = "scheduled" | "taxiing" | "air" | "landed" | "arrived" | "cancelled" | "unknown";
+
+export type Flight = {
+  id: string;
+  ident: string;
+  airline: string;
+  /** What the crew broadcasts, for finding the aircraft on ADS-B. */
+  callsign: string;
+  aircraft: string | null;
+  phase: Phase;
+  diverted: boolean;
+  from: Place | null;
+  to: Place | null;
+  /** Leaving the gate, take-off, landing, reaching the gate. */
+  out: Moment;
+  off: Moment;
+  on: Moment;
+  in: Moment;
+  baggage: string | null;
+};
+
+export type FlightReply = {
+  flights: Flight[];
+  /** "full": times and gates from FlightAware. "basic": just the route, from free sources. */
+  level: "full" | "basic";
+  /** Full details exist but need the access code. */
+  locked: boolean;
+};
+
+export type Position = { lat: number; lon: number; heading: number | null; altitude: number | null; speed: number | null; at: string };
+
+export const noMoment: Moment = { scheduled: null, latest: null, happened: false };
+
+const ms = (iso: string | null) => (iso ? Date.parse(iso) : NaN);
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+/** Departure to show: the gate time, or take-off when the gate time isn't known. */
+export const departure = (f: Flight) => (f.out.latest ? f.out : f.off);
+/** Arrival to show: the gate time, or landing when the gate time isn't known. */
+export const arrival = (f: Flight) => (f.in.latest ? f.in : f.on);
+
+/** Minutes late (negative: early), or null when it can't be told. */
+export function delayMinutes(m: Moment): number | null {
+  const d = (ms(m.latest) - ms(m.scheduled)) / MIN;
+  return Number.isFinite(d) ? Math.round(d) : null;
+}
+
+/** The flight someone most likely means: the one in progress, or the closest to now before or after. */
+export function pickFlight(flights: Flight[], now: number): Flight | null {
+  const distance = (f: Flight) => {
+    if (f.phase === "air" || f.phase === "taxiing") return -1;
+    const start = ms(departure(f).latest);
+    const end = ms(arrival(f).latest);
+    if (now < start) return start - now;
+    if (now > end) return now - end;
+    return Number.isFinite(start) ? 0 : Infinity;
+  };
+  return flights.reduce<Flight | null>((best, f) => (!best || distance(f) < distance(best) ? f : best), null);
+}
+
+/** Milliseconds until it's worth asking FlightAware again. Each ask costs money, so quiet flights are asked about less. */
+export function refreshDelay(f: Flight, now: number): number {
+  if (f.phase === "cancelled") return HOUR;
+  if (f.phase === "arrived") return now - ms(f.in.latest) < HOUR ? 10 * MIN : HOUR;
+  if (f.phase === "landed") return now - ms(f.on.latest) < HOUR ? 5 * MIN : HOUR;
+  if (f.phase === "scheduled" && ms(departure(f).latest) - now > 3 * HOUR) return 30 * MIN;
+  return 5 * MIN;
+}
+
+const rad = Math.PI / 180;
+
+/** Where the plane should be by the clock, on the shortest path, for when no receiver can hear it (oceans). */
+export function estimatePosition(f: Flight, now: number): Position | null {
+  const { from, to } = f;
+  const start = ms(f.off.latest);
+  const end = ms(f.on.latest);
+  if (f.phase !== "air" || from?.lat == null || from.lon == null || to?.lat == null || to.lon == null || !(end > start)) return null;
+  const t = Math.min(0.995, Math.max(0, (now - start) / (end - start)));
+  const xyz = (lat: number, lon: number) => [Math.cos(lat * rad) * Math.cos(lon * rad), Math.cos(lat * rad) * Math.sin(lon * rad), Math.sin(lat * rad)];
+  const a = xyz(from.lat, from.lon);
+  const b = xyz(to.lat, to.lon);
+  const angle = Math.acos(Math.min(1, Math.max(-1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])));
+  if (angle < 1e-6) return null;
+  const at = (u: number) => {
+    const p = a.map((v, i) => (Math.sin((1 - u) * angle) * v + Math.sin(u * angle) * b[i]) / Math.sin(angle));
+    return { lat: Math.asin(Math.min(1, Math.max(-1, p[2]))) / rad, lon: Math.atan2(p[1], p[0]) / rad };
+  };
+  const p = at(t);
+  return { ...p, heading: bearing(p, at(t + 0.004)), altitude: null, speed: null, at: new Date(now).toISOString() };
+}
+
+export function bearing(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const dLon = (b.lon - a.lon) * rad;
+  const y = Math.sin(dLon) * Math.cos(b.lat * rad);
+  const x = Math.cos(a.lat * rad) * Math.sin(b.lat * rad) - Math.sin(a.lat * rad) * Math.cos(b.lat * rad) * Math.cos(dLon);
+  return (Math.atan2(y, x) / rad + 360) % 360;
+}
