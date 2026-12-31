@@ -7,7 +7,7 @@ Type a flight number and see its date, departure and arrival times, delays, term
 | What | Source | Cost |
 | --- | --- | --- |
 | Times, delays, gates, baggage claim | [FlightAware AeroAPI](https://www.flightaware.com/commercial/aeroapi/) | Billed per lookup, with a free monthly allowance. Check their page for current prices. |
-| Where the plane is | [adsb.fi](https://adsb.fi), then [airplanes.live](https://airplanes.live) | Free, personal use |
+| Where the plane is | [adsb.fi](https://adsb.fi), then [adsb.lol](https://adsb.lol) | Free, personal use |
 | Usual route, before unlocking | [adsbdb](https://www.adsbdb.com) | Free |
 
 Each FlightAware lookup is paid for by the site's owner, so times and gates only show on devices where the access code has been entered. Everyone else sees the route and the live position.

@@ -116,7 +116,7 @@ function dbPlace(a: DbAirport): Place {
 
 export async function usualRoute(q: Query): Promise<Flight[]> {
   const r = await get(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(q.icao)}`);
-  if (r.status === 404) return [];
+  if (r.status === 404 || r.status === 400) return []; // unknown, or not a callsign it accepts
   if (!r.ok) throw new SourceError("Couldn't look that flight up right now. Try again shortly.");
   const { response } = (await r.json()) as {
     response?: { flightroute?: { callsign_icao?: string | null; airline?: { name?: string } | null; origin: DbAirport; destination: DbAirport } };
@@ -145,7 +145,7 @@ export async function usualRoute(q: Query): Promise<Flight[]> {
 
 // ─── ADS-B receivers: where the plane is this second, free ──────────────────
 
-const RECEIVERS = ["https://opendata.adsb.fi/api/v2/callsign/", "https://api.airplanes.live/v2/callsign/"];
+const RECEIVERS = ["https://opendata.adsb.fi/api/v2/callsign/", "https://api.adsb.lol/v2/callsign/"];
 
 type AdsbAircraft = { flight?: string; lat?: number; lon?: number; alt_baro?: number | "ground"; gs?: number; track?: number; seen_pos?: number };
 
@@ -162,21 +162,26 @@ export function fromAdsb(list: AdsbAircraft[], callsign: string, now: number): P
   };
 }
 
-/** Asks each receiver network in turn. Null: nobody hears it. Throws only if none could be asked. */
+/** Asks each receiver network in turn. Null: nobody hears it. Throws if it wasn't found but not everyone could be asked. */
 export async function livePosition(callsign: string): Promise<Position | null> {
-  let answered = false;
+  let missed = false;
   for (const base of RECEIVERS) {
     try {
-      const r = await get(base + encodeURIComponent(callsign));
-      if (!r.ok) continue;
+      let r = await get(base + encodeURIComponent(callsign));
+      if (r.status === 429) {
+        // The limit is one request a second, shared by everyone on this server.
+        await new Promise((done) => setTimeout(done, 1100 + Math.random() * 900));
+        r = await get(base + encodeURIComponent(callsign));
+      }
+      if (!r.ok) throw new Error(`${r.status}`);
       const body = (await r.json()) as { ac?: AdsbAircraft[]; aircraft?: AdsbAircraft[] };
-      answered = true;
       const p = fromAdsb(body.ac ?? body.aircraft ?? [], callsign, Date.now());
       if (p) return p;
-    } catch {
-      // Try the next network.
+    } catch (e) {
+      console.warn(`${base}${callsign}:`, e);
+      missed = true; // Try the next network.
     }
   }
-  if (!answered) throw new SourceError("Live positions aren't available right now.");
+  if (missed) throw new SourceError("Live positions aren't available right now.");
   return null;
 }

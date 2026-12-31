@@ -34,7 +34,7 @@ export default function Tracker() {
   const [problem, setProblem] = useState<Problem | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [fix, setFix] = useState<{ callsign: string; position: Position | null } | null>(null);
+  const [fix, setFix] = useState<{ callsign: string; position: Position | null; failed?: boolean } | null>(null);
   const code = useRef<string | null>(null);
   const latest = useRef(0);
 
@@ -116,9 +116,9 @@ export default function Tracker() {
         if (!position) next = Date.now() + 60_000;
         if (live) setFix({ callsign, position });
       } catch {
-        next = Date.now() + 60_000;
+        next = Date.now() + 25_000;
         // Keep the last fix; its age is shown, and it's dropped once it's old.
-        if (live) setFix((old) => (old?.callsign === callsign ? old : { callsign, position: null }));
+        if (live) setFix((old) => (old?.callsign === callsign ? old : { callsign, position: null, failed: true }));
       }
     };
     look();
@@ -174,7 +174,7 @@ export default function Tracker() {
         {data && flight && (
           <>
             {data.flights.length > 1 && <Dates flights={data.flights} flight={flight} now={now} onPick={setChosen} />}
-            <Details flight={flight} now={now} heard={heard} guessed={Boolean(guess)} looked={looked} />
+            <Details flight={flight} now={now} heard={heard} guessed={Boolean(guess)} looked={looked} failed={Boolean(looked && fix?.failed)} />
           </>
         )}
 
@@ -194,7 +194,7 @@ export default function Tracker() {
         <footer className="mt-8 text-xs leading-relaxed text-faint lg:mt-auto lg:pt-8">
           {data && data.level === "full" && <>Updated {span(now - data.at) === "0 min" ? "just now" : `${span(now - data.at)} ago`}. </>}
           {data?.level === "full" ? <>Flight data from <Out href="https://www.flightaware.com">FlightAware</Out>. </> : <>Routes from <Out href="https://www.adsbdb.com">adsbdb</Out>. </>}
-          Live positions from <Out href="https://adsb.fi">adsb.fi</Out> and <Out href="https://airplanes.live">airplanes.live</Out>.
+          Live positions from <Out href="https://adsb.fi">adsb.fi</Out> and <Out href="https://adsb.lol">adsb.lol</Out>.
         </footer>
       </div>
     </main>
@@ -297,7 +297,7 @@ const lateness = (m: Moment) => {
   return { text: "On time", tone: "text-good" };
 };
 
-function headline(f: Flight, now: number, heard: Position | null, looked: boolean): { title: string; tone: string; note: string } {
+function headline(f: Flight, now: number, heard: Position | null, looked: boolean, failed: boolean): { title: string; tone: string; note: string } {
   const until = (m: Moment, verb: string, past: string) => {
     if (!m.latest) return "";
     const left = Date.parse(m.latest) - now;
@@ -321,14 +321,15 @@ function headline(f: Flight, now: number, heard: Position | null, looked: boolea
       return { title: late ? `Delayed ${span(delayMinutes(departure(f))! * 60_000)}` : "On time", tone: late ? "text-late" : "text-good", note: until(departure(f), "Departs", "Due to leave") };
     }
     default:
+      if (failed && !heard) return { title: "Live position unavailable", tone: "text-subtle", note: "Trying again shortly." };
       return heard
         ? { title: "In the air now", tone: "text-good", note: "" }
         : { title: looked ? "Not seen in the air" : "Looking for the plane…", tone: "text-subtle", note: looked ? "It may be on the ground, or out of range of live tracking." : "" };
   }
 }
 
-function Details({ flight: f, now, heard, guessed, looked }: { flight: Flight; now: number; heard: Position | null; guessed: boolean; looked: boolean }) {
-  const { title, tone, note } = headline(f, now, heard, looked);
+function Details({ flight: f, now, heard, guessed, looked, failed }: { flight: Flight; now: number; heard: Position | null; guessed: boolean; looked: boolean; failed: boolean }) {
+  const { title, tone, note } = headline(f, now, heard, looked, failed);
   const dep = departure(f);
   const arr = arrival(f);
   const day = dep.scheduled ?? dep.latest;
@@ -371,7 +372,7 @@ function Details({ flight: f, now, heard, guessed, looked }: { flight: Flight; n
           ))}
         </dl>
       )}
-      {guessed && <p className="mt-5 text-sm text-faint">No receiver can hear this plane right now, so its place on the map is estimated from the schedule.</p>}
+      {guessed && <p className="mt-5 text-sm text-faint">There&apos;s no live signal from this plane right now, so its place on the map is estimated from the schedule.</p>}
     </div>
   );
 }
