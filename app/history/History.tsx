@@ -93,7 +93,7 @@ export default function History() {
   const route = known && data?.from === from ? (Object.hasOwn(data.routes, to) ? data.routes[to] : {}) : null;
 
   return (
-    <Shell here="/history" map={<RouteMap key={`${a?.code}-${b?.code}`} from={a} to={b} plane={null} estimated={false} label={a && b ? `Map of the route from ${a.city} to ${b.city}` : "Map of the world"} />}>
+    <Shell here="/history" map={<RouteMap key={`${a?.code}-${b?.code}`} from={a} to={b} plane={null} estimated={false} track={null} label={a && b ? `Map of the route from ${a.city} to ${b.city}` : "Map of the world"} />}>
       <RouteForm key={`${from}-${to}`} from={from} to={to} index={index} onSearch={(f, t) => go({ from: f, to: t, ...(f === from && t === to ? {} : { airline: "", hour: "" }) })} />
 
       {failed && (

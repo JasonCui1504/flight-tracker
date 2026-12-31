@@ -8,6 +8,13 @@
 // raise it further.
 export const STOP_AT = 4.5;
 
+/**
+ * Recorded flight paths cost $0.012 instead, and are only nice to have, so they
+ * stop here. That keeps the last $1.50 for times and gates, and $5 out of reach
+ * even if the last 10 minutes were all paths ($1.20).
+ */
+export const PATHS_STOP_AT = 3;
+
 /** Paid lookups are off: the allowance is nearly used, or we couldn't tell. Its message can be shown to the visitor. */
 export class PausedError extends Error {}
 
@@ -21,7 +28,7 @@ export function monthStart(now: number): string {
 }
 
 /** Dollars used this month across all the account's keys. Throws PausedError unless a paid lookup is safe. */
-export async function checkBudget(key: string, now = Date.now()): Promise<number> {
+export async function checkBudget(key: string, now = Date.now(), stopAt = STOP_AT): Promise<number> {
   let spent: unknown;
   try {
     const r = await fetch(`https://aeroapi.flightaware.com/aeroapi/account/usage?start=${monthStart(now)}&all_keys=true`, {
@@ -38,6 +45,6 @@ export async function checkBudget(key: string, now = Date.now()): Promise<number
     if (e instanceof PausedError) throw e;
     throw new PausedError("Couldn't check this month's FlightAware spending, so times and gates are paused. Try again in a minute.");
   }
-  if (spent >= STOP_AT) throw new PausedError("Times and gates are paused until next month, to stay inside FlightAware's free allowance.");
+  if (spent >= stopAt) throw new PausedError("Times and gates are paused until next month, to stay inside FlightAware's free allowance.");
   return spent;
 }

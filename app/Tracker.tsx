@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { arrival, delayMinutes, departure, estimatePosition, pickFlight, refreshDelay, type Flight, type FlightReply, type Moment, type Place, type Position } from "@/lib/flight";
 import { dayShift, longDate, shortDate, span, time, zoneName } from "@/lib/format";
+import { extend, GAP, type LonLat, type Track } from "@/lib/track";
 import RouteMap from "./RouteMap";
 import { action, field, Out, select, Shell } from "./ui";
 
@@ -36,6 +37,10 @@ export default function Tracker() {
   const [chosen, setChosen] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [fix, setFix] = useState<{ callsign: string; position: Position | null; failed?: boolean } | null>(null);
+  // The path: a recording from the server, carried on by the live positions seen since.
+  const [recorded, setRecorded] = useState<{ flight: string; at: number; track: Track | null; source?: string } | null>(null);
+  const [seen, setSeen] = useState<{ flight: string; points: { p: LonLat; at: number }[] } | null>(null);
+  const asking = useRef<string | null>(null);
   const code = useRef<string | null>(null);
   const latest = useRef(0);
 
@@ -106,8 +111,9 @@ export default function Tracker() {
 
   // Follow the aircraft. Without times we can't tell whether it's flying, so just look.
   const callsign = flight && (flight.phase === "air" || flight.phase === "unknown") ? flight.callsign : null;
+  const following = callsign && flight ? flight.id : null;
   useEffect(() => {
-    if (!callsign) return;
+    if (!callsign || !following) return;
     let live = true;
     let next = 0;
     const look = async () => {
@@ -118,7 +124,12 @@ export default function Tracker() {
         if (!r.ok) throw new Error();
         const { position } = (await r.json()) as { position: Position | null };
         if (!position) next = Date.now() + 60_000;
-        if (live) setFix({ callsign, position });
+        if (!live) return;
+        setFix({ callsign, position });
+        if (position) {
+          const point = { p: [position.lon, position.lat] as LonLat, at: Date.parse(position.at) };
+          setSeen((old) => (old?.flight !== following ? { flight: following, points: [point] } : point.at > old.points.at(-1)!.at + 5000 ? { ...old, points: [...old.points, point] } : old));
+        }
       } catch {
         next = Date.now() + 25_000;
         // Keep the last fix; its age is shown, and it's dropped once it's old.
@@ -133,7 +144,33 @@ export default function Tracker() {
       clearInterval(t);
       document.removeEventListener("visibilitychange", look);
     };
-  }, [callsign]);
+  }, [callsign, following]);
+
+  // Fetch the recording once, then only to fill a gap (say, after the phone was asleep).
+  const over = data?.level === "full" && (flight?.phase === "landed" || flight?.phase === "arrived");
+  const hex = fix?.callsign === callsign ? fix?.position?.hex : undefined;
+  const ready = Boolean(flight) && (over || (callsign !== null && fix?.callsign === callsign && !fix.failed));
+  const base = recorded && recorded.flight === flight?.id ? recorded : null;
+  const mine = seen && seen.flight === flight?.id ? seen : null;
+  const lastSeen = mine?.points.at(-1)?.at ?? 0;
+  const gap = Boolean(base && !over && now - base.at > 15 * 60_000 && mine && mine.points.length > 1 && lastSeen - mine.points.at(-2)!.at > GAP);
+  useEffect(() => {
+    if (!flight || !ready || (base && !gap) || asking.current === flight.id) return;
+    const id = flight.id;
+    asking.current = id;
+    const q = new URLSearchParams({ callsign: flight.callsign, ...(hex && !over && { hex }), ...(data?.level === "full" && { id: id.split(" ")[0] }), ...(over && { over: "1" }) });
+    fetch(`/api/track?${q}`, { headers: code.current ? { "x-flights-code": code.current } : {} })
+      .then((r) => (r.ok ? (r.json() as Promise<{ track: Track | null; source?: string }>) : { track: null, source: undefined }))
+      .catch(() => ({ track: null, source: undefined }))
+      .then(({ track, source }) => {
+        if (asking.current === id) asking.current = null;
+        setRecorded((old) => ({ flight: id, at: Date.now(), ...(track || old?.flight !== id ? { track, source } : { track: old.track, source: old.source }) }));
+      });
+  }, [flight, ready, base, gap, hex, over, data?.level]);
+  const track = useMemo(() => {
+    const t = (mine?.points ?? []).reduce<Track | null>((t, { p, at }) => extend(t, p, at), base?.track ?? null);
+    return t && t.reports > 1 ? t : null;
+  }, [base, mine]);
 
   const looked = Boolean(callsign && fix?.callsign === callsign);
   const heard = looked && fix?.position && now - Date.parse(fix.position.at) < 5 * 60_000 ? fix.position : null;
@@ -153,7 +190,7 @@ export default function Tracker() {
   return (
     <Shell
       here="/"
-      map={<RouteMap key={`${flight?.from?.code}-${flight?.to?.code}`} from={flight?.from ?? null} to={flight?.to ?? null} plane={plane} estimated={!heard} label={label} />}
+      map={<RouteMap key={`${flight?.from?.code}-${flight?.to?.code}`} from={flight?.from ?? null} to={flight?.to ?? null} plane={plane} estimated={!heard} track={track?.stretches ?? null} label={label} />}
     >
         <SearchForm key={number} initial={number} busy={waiting} onSearch={search} />
 
@@ -225,6 +262,14 @@ export default function Tracker() {
             <dd className="text-right">
               <Out href="https://adsb.fi">adsb.fi</Out>, <Out href="https://adsb.lol">adsb.lol</Out>
             </dd>
+            {track && (
+              <>
+                <dt>Path flown</dt>
+                <dd className="text-right">
+                  {track.reports.toLocaleString("en-US")} position reports{base?.track && base.source ? `, ${base.source}` : ""}
+                </dd>
+              </>
+            )}
           </dl>
         </footer>
     </Shell>

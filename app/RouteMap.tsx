@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import type { Place, Position } from "@/lib/flight";
+import type { LonLat } from "@/lib/track";
 import { drawNames, type Box, type MapNames } from "./mapNames";
 
 type Point = [number, number];
@@ -55,7 +56,7 @@ function frame(from: Point | null, to: Point | null, plane: Point | null, w: num
 }
 
 /** Give it a `key` per route: a new route is framed afresh, while a moving plane leaves the view alone. */
-export default function RouteMap({ from, to, plane, estimated, label }: { from: Place | null; to: Place | null; plane: Position | null; estimated: boolean; label: string }) {
+export default function RouteMap({ from, to, plane, estimated, track, label }: { from: Place | null; to: Place | null; plane: Position | null; estimated: boolean; /** Where it was heard, a list per unbroken stretch. */ track: LonLat[][] | null; label: string }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<View | null>(null);
@@ -91,7 +92,7 @@ export default function RouteMap({ from, to, plane, estimated, label }: { from: 
     }
     const a = point(from);
     const b = point(to);
-    if (!view.current || !moved.current) view.current = frame(a, b, point(plane), w, h);
+    if (!view.current || !moved.current) view.current = frame(a ?? track?.[0]?.[0] ?? null, b ?? point(plane), point(plane), w, h);
     const v = view.current;
 
     const projection = geoOrthographic()
@@ -143,13 +144,31 @@ export default function RouteMap({ from, to, plane, estimated, label }: { from: 
     const line = (p: Point, q: Point): GeoPermissibleObjects => ({ type: "LineString", coordinates: Array.from({ length: 65 }, (_, i) => geoInterpolate(p, q)(i / 64)) });
     const here = point(plane);
     c.lineCap = "round";
-    if (a && b) {
-      if (here) {
-        stroke(line(here, b), "#8aa498", 2, [2, 6]);
-        stroke(line(a, here), "#7fd49a", 2.5);
-      } else {
-        stroke(line(a, b), "#7fd49a", 2.5);
-      }
+    // What's drawn, also kept clear of place names: the path flown, or else the direct way.
+    const legs: LonLat[][] = [];
+    const flown = (points: LonLat[]) => {
+      legs.push(points);
+      stroke({ type: "LineString", coordinates: points }, "#7fd49a", 2.5);
+    };
+    const unheard = (p: Point, q: Point) => {
+      if (geoDistance(p, q) * 6371 < 25) return flown([p, q]);
+      legs.push([p, q]);
+      stroke(line(p, q), "#7fd49a", 2, [2, 6]);
+    };
+    if (here && b) {
+      legs.push([here, b]);
+      stroke(line(here, b), "#8aa498", 2, [2, 6]);
+    }
+    if (track?.length) {
+      if (a) unheard(a, track[0][0]);
+      track.forEach((points, i) => {
+        if (i) unheard(track[i - 1].at(-1)!, points[0]);
+        if (points.length > 1) flown(points);
+      });
+      const end = here ?? b;
+      if (end) unheard(track.at(-1)!.at(-1)!, end);
+    } else if (a && (here ?? b)) {
+      flown([a, (here ?? b)!]);
     }
 
     const visible = (p: Point) => geoDistance(p, [v.lon, v.lat]) < Math.PI / 2;
@@ -180,11 +199,12 @@ export default function RouteMap({ from, to, plane, estimated, label }: { from: 
       // Under the zoom buttons, or the panel's rounded top on a phone.
       taken.push(window.innerWidth >= 1024 ? [w - 130, h - 72, w, h] : [0, h - 18, w, h]);
       const line: Box[] = [];
-      if (a && b) {
-        const legs: [Point, Point][] = here ? [[a, here], [here, b]] : [[a, b]];
-        for (const [p, q] of legs) {
-          for (let i = 0; i <= 64; i++) {
-            const g = geoInterpolate(p, q)(i / 64);
+      for (const points of legs) {
+        for (let k = 1; k < points.length; k++) {
+          const between = geoInterpolate(points[k - 1], points[k]);
+          const steps = Math.min(64, Math.max(1, Math.ceil((geoDistance(points[k - 1], points[k]) * v.scale) / 9)));
+          for (let i = 0; i <= steps; i++) {
+            const g = between(i / steps);
             const on = visible(g) ? projection(g) : null;
             if (on) line.push([on[0] - 5, on[1] - 5, on[0] + 5, on[1] + 5]);
           }
@@ -231,7 +251,7 @@ export default function RouteMap({ from, to, plane, estimated, label }: { from: 
       }
       c.restore();
     }
-  }, [from, to, plane, estimated, world]);
+  }, [from, to, plane, estimated, track, world]);
 
   const schedule = useCallback(() => {
     cancelAnimationFrame(pending.current);

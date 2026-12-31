@@ -51,7 +51,9 @@ export type FlightReply = {
   paused?: string;
 };
 
-export type Position = { lat: number; lon: number; heading: number | null; altitude: number | null; speed: number | null; at: string };
+export type Position = {
+  /** The aircraft's own radio address, when it was heard. */
+  hex?: string; lat: number; lon: number; heading: number | null; altitude: number | null; speed: number | null; at: string };
 
 export const noMoment: Moment = { scheduled: null, latest: null, happened: false };
 

@@ -1,6 +1,7 @@
 import { airlineByCode, type parseFlightNumber } from "./airlines.ts";
 import { airport } from "./airports.ts";
 import { noMoment, type Flight, type Moment, type Phase, type Place, type Position } from "./flight.ts";
+import { currentTrack, draw, type Trace, type Track } from "./track.ts";
 
 type Query = NonNullable<ReturnType<typeof parseFlightNumber>>;
 
@@ -110,16 +111,27 @@ export async function aeroFlights(q: Pick<Query, "ident" | "icao" | "airline">, 
     });
 }
 
+/** A flight's recorded path. Billed once per call, however long the path is. Null: FlightAware has none. */
+export async function aeroTrack(id: string, key: string): Promise<Track | null> {
+  const r = await get(`https://aeroapi.flightaware.com/aeroapi/flights/${encodeURIComponent(id)}/track`, { "x-apikey": key });
+  if (r.status === 404 || r.status === 400) return null;
+  if (!r.ok) throw new Error(`track ${r.status}`);
+  const { positions } = (await r.json()) as { positions?: ({ latitude: number; longitude: number; timestamp: string } | null)[] };
+  const points = (positions ?? []).filter((p) => p !== null).map((p) => ({ at: Date.parse(p.timestamp), p: [p.longitude, p.latitude] as [number, number] }));
+  return points.length > 1 ? draw(points.sort((a, b) => a.at - b.at)) : null;
+}
+
 // ─── ADS-B receivers: where the plane is this second, free ──────────────────
 
 const RECEIVERS = ["https://opendata.adsb.fi/api/v2/callsign/", "https://api.adsb.lol/v2/callsign/"];
 
-type AdsbAircraft = { flight?: string; lat?: number; lon?: number; alt_baro?: number | "ground"; gs?: number; track?: number; seen_pos?: number };
+type AdsbAircraft = { hex?: string; flight?: string; lat?: number; lon?: number; alt_baro?: number | "ground"; gs?: number; track?: number; seen_pos?: number };
 
 export function fromAdsb(list: AdsbAircraft[], callsign: string, now: number): Position | null {
   const a = list.find((x) => x.flight?.trim() === callsign && x.lat != null && x.lon != null && x.alt_baro !== "ground" && (x.seen_pos ?? 0) < 120);
   if (!a) return null;
   return {
+    ...(a.hex && /^[0-9a-f]{6}$/i.test(a.hex) && { hex: a.hex }),
     lat: a.lat!,
     lon: a.lon!,
     heading: a.track ?? null,
@@ -151,6 +163,22 @@ export async function livePosition(callsign: string): Promise<Position | null> {
   }
   if (missed) throw new SourceError("Live positions aren't available right now.");
   return null;
+}
+
+/**
+ * The path flown so far, as adsb.lol recorded it: free, but with a daily limit
+ * shared by everyone on this server's address, so it's often refused. The full
+ * recording runs some minutes behind; the recent one has the end.
+ */
+export async function recordedTrack(hex: string, callsign: string): Promise<Track | null> {
+  const [full, recent] = await Promise.all(
+    ["full", "recent"].map(async (which) => {
+      const r = await get(`https://api.adsb.lol/1/trace/${which}/${hex.toLowerCase()}`).catch(() => null);
+      return r?.ok ? ((await r.json().catch(() => null)) as Trace | null) : null;
+    }),
+  );
+  if (!full?.trace) return null; // the recent end alone would start mid-air
+  return currentTrack(recent?.trace ? [full, recent] : [full], callsign, Date.now());
 }
 
 /**

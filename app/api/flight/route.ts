@@ -1,6 +1,6 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { unstable_cache } from "next/cache";
 import type { NextRequest } from "next/server";
+import { access, noStore } from "@/lib/access";
 import { airlineByCode, parseFlightNumber } from "@/lib/airlines";
 import { checkBudget, PausedError, STOP_AT } from "@/lib/budget";
 import { answerKeeps, type FlightReply } from "@/lib/flight";
@@ -36,19 +36,13 @@ async function paidAnswer({ ident, icao }: { ident: string; icao: string }) {
   return lookUp(ident, icao, window(4));
 }
 
-const digest = (s: string) => createHash("sha256").update(s).digest();
-const noStore = { headers: { "Cache-Control": "no-store" } };
-
 /** ?number=UA1. Times and gates need the access code (x-flights-code), since each lookup is billed. */
 export async function GET(request: NextRequest) {
   const q = parseFlightNumber(request.nextUrl.searchParams.get("number")?.slice(0, 40) ?? "");
   if (!q) return Response.json({ error: "That doesn't look like a flight number. Try something like UA1." }, { status: 400 });
 
-  const secret = process.env.FLIGHTS_ACCESS_CODE;
-  const paid = Boolean(process.env.FLIGHTAWARE_API_KEY && secret);
-  const given = request.headers.get("x-flights-code");
-  const unlocked = paid && given !== null && timingSafeEqual(digest(given), digest(secret!));
-  if (paid && given !== null && !unlocked) return Response.json({ error: "That access code isn't right." }, { status: 401, ...noStore });
+  const { paid, given, unlocked } = access(request);
+  if (paid && given && !unlocked) return Response.json({ error: "That access code isn't right." }, { status: 401, ...noStore });
 
   try {
     let paused: string | undefined;

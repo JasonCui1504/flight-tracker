@@ -8,6 +8,7 @@ Type a flight number and see its date, departure and arrival times, delays, term
 | --- | --- | --- |
 | Times, delays, gates, baggage claim | [FlightAware AeroAPI](https://www.flightaware.com/commercial/aeroapi/) | Billed per lookup, with a free monthly allowance. Check their page for current prices. |
 | Where the plane is | [adsb.fi](https://adsb.fi), then [adsb.lol](https://adsb.lol) | Free, personal use |
+| The path flown | [adsb.lol](https://adsb.lol) recordings (ODbL), then FlightAware | Free, with a daily limit shared by everyone on the same server address; FlightAware's costs about $0.012, once per flight |
 | Past performance by route | [US Bureau of Transportation Statistics](https://www.transtats.bts.gov/ontime/) | Free, public domain |
 
 Each FlightAware lookup is paid for by the site's owner, so times and gates only show on devices where the access code has been entered. Everyone else sees only the live position.
@@ -20,6 +21,7 @@ FlightAware's Personal plan has $5 of free use a month but no spending cap of it
 
 - Before every paid lookup it asks FlightAware what the account has used this month, across all its keys. Asking is free.
 - At **$4.50** it stops looking up times and gates until next month. The map and live position are free and keep working. The last 50 cents is a cushion, because FlightAware's figure can be 10 minutes behind.
+- Recorded paths from FlightAware stop earlier, at $3. The map then draws the direct line.
 - If it can't read the figure, it doesn't spend.
 - The bottom of the page shows what's been used.
 
@@ -58,6 +60,7 @@ npm run dev
 
 - `app/api/flight`: looks a flight number up, reusing paid answers for as long as they're good.
 - `app/api/position`: the live position, cached for a few seconds.
+- `app/api/track`: the path flown. The page asks once per flight, then adds the live positions it sees every 15 seconds. Dotted green is where no receiver heard the plane. `lib/track.ts` has the workings.
 - `lib/sources.ts`: the only place that talks to the outside services.
 - `lib/flight.ts`: phases, delays, which flight to show first, and how often to refresh (`refreshDelay`; never while the page is in the background).
 - Over oceans, where no receiver hears the plane, its position is estimated from the schedule. The plane is then drawn as an outline.
