@@ -47,7 +47,9 @@ My flights (`/saved`) keeps its list, the phones that get alerts and the view co
 - `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: from the database's page in Turso.
 - `CRON_SECRET`: any long random value. Add the same value to the GitHub repository as an Actions secret with the same name. Without it the list works, but there are no alerts with the site closed.
 
-`.github/workflows/flight-alerts.yml` is the timer: it calls `/api/watch` about every five minutes. GitHub can run it late, and pauses it after 60 days without activity in the repository. Most calls spend nothing: `nextCheck` in `lib/saved.ts` decides when FlightAware is asked. `news` in the same file decides what's worth an alert.
+`.github/workflows/flight-alerts.yml` is the timer: it asks GitHub to call `/api/watch` every five minutes. GitHub runs it when it has room, which in the first day was about every five hours, so it's only a backup. For alerts on time, have a service such as [cron-job.org](https://cron-job.org) (free) send a `POST` to `/api/watch` every five minutes with the header `Authorization: Bearer <CRON_SECRET>`. Most calls spend nothing: `nextCheck` in `lib/saved.ts` decides when FlightAware is asked. `news` in the same file decides what's worth an alert.
+
+One flight number can have several flights a day. Saving one then asks which, and `legsOn` and `onDay` in `lib/saved.ts` keep to that departure airport.
 
 On an iPhone, alerts only work once the site is added to the Home Screen and opened from there.
 

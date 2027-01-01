@@ -22,6 +22,9 @@ export function shortDate(iso: string, tz: string, now: number): string {
   return near[diff] ?? fmt(tz, { weekday: "short", month: "short", day: "numeric" }).format(new Date(iso));
 }
 
+/** Calendar days from now until then, by that place's calendar. */
+export const daysUntil = (iso: string, tz: string, now: number) => dayNumber(new Date(iso), tz) - dayNumber(new Date(now), tz);
+
 /** How many calendar days later the arrival is, each in its own airport's time. */
 export const dayShift = (fromIso: string, fromTz: string, toIso: string, toTz: string) => dayNumber(new Date(toIso), toTz) - dayNumber(new Date(fromIso), fromTz);
 

@@ -10,6 +10,10 @@ export type Saved = {
   icao: string;
   /** Departure day where it leaves from, "2027-01-05". */
   date: string;
+  /** The departure airport its owner picked, when the number has several flights that day. */
+  from?: string;
+  /** How many it has that day, once known. */
+  legs?: number;
   flight: Flight | null;
   /** When FlightAware was last asked about it, in ms (0: never). */
   checked: number;
@@ -39,16 +43,39 @@ const ms = (iso: string | null) => (iso ? Date.parse(iso) : NaN);
 
 export const localDay = (iso: string, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 
-/** The flight that leaves on this day, by its planned time at its own airport. */
-export function onDay(flights: Flight[], date: string): Flight | null {
-  const hits = flights.filter((f) => {
-    const out = departure(f).scheduled ?? departure(f).latest;
-    return out && f.from && localDay(out, f.from.tz) === date;
-  });
-  // Several legs under one number: the first that isn't over.
-  hits.sort((a, b) => ms(departure(a).scheduled) - ms(departure(b).scheduled));
-  return hits.find((f) => f.phase !== "arrived" && f.phase !== "cancelled") ?? hits.at(-1) ?? null;
+/** Everything flown under one number on this day, by planned time at each departure airport. Often several: some airlines send one number on through a string of cities. */
+export function legsOn(flights: Flight[], date: string): Flight[] {
+  const planned = (f: Flight) => departure(f).scheduled ?? departure(f).latest;
+  const seen = new Set<string>();
+  return flights
+    .filter((f) => {
+      const out = planned(f);
+      if (!out || !f.from || localDay(out, f.from.tz) !== date) return false;
+      const key = `${f.from.code} ${f.to?.code} ${out}`;
+      return !seen.has(key) && seen.add(key);
+    })
+    .sort((a, b) => ms(planned(a)) - ms(planned(b)));
 }
+
+const over = (f: Flight) => f.phase === "arrived" || f.phase === "cancelled";
+
+/** The one that leaves `from` this airport. Without that, the first that isn't over. */
+export function onDay(flights: Flight[], date: string, from?: string): Flight | null {
+  const hits = legsOn(flights, date).filter((f) => !from || f.from!.code === from);
+  return hits.find((f) => !over(f)) ?? hits.at(-1) ?? null;
+}
+
+/** The airport a saved flight leaves from: the one picked, or else the one it was saved with. */
+export const fromOf = (s: Pick<Saved, "from" | "flight">) => s.from ?? s.flight?.from?.code;
+
+/** One of the flights to pick from. */
+export type Leg = { from: string; to: string; leaves: string; arrives: string | null; fromTz: string; toTz: string };
+export const toLeg = (f: Flight): Leg => ({ from: f.from!.code, to: f.to?.code ?? "", leaves: departure(f).latest!, arrives: arrival(f).latest, fromTz: f.from!.tz, toTz: f.to?.tz ?? "UTC" });
+/** What saving or changing a flight answers when there's more than one. */
+export type SaveReply = { saved?: Saved; choose?: Leg[] };
+
+/** Opens it on the live page. */
+export const trackerLink = (s: Pick<Saved, "ident" | "date" | "from" | "flight">) => `/?${new URLSearchParams({ f: s.ident, d: s.date, ...(fromOf(s) && { from: fromOf(s)! }) })}`;
 
 /**
  * When to ask FlightAware about it next (Infinity: it's over). Asking costs
@@ -95,11 +122,11 @@ export function punctuality(f: Flight): { is: Punctuality; text: string } | null
   return { is: "ontime", text: "On time" };
 }
 
-/** "Upcoming in 5 hours" from a day before. Whole hours, rounded down: never more time than there is. */
-export function upcoming(left: number): string {
+/** "Upcoming in 5 hours" from a day before: whole hours, rounded down, so never more time than there is. Before that, `days` on the calendar. */
+export function upcoming(left: number, days: number): string {
   if (left <= 0) return "Due to leave";
   if (left < HOUR) return "Upcoming in less than 1 hour";
-  const [n, unit] = left < 24 * HOUR ? [Math.floor(left / HOUR), "hour"] : [Math.floor(left / (24 * HOUR)), "day"];
+  const [n, unit] = left < 24 * HOUR ? [Math.floor(left / HOUR), "hour"] : [days, "day"];
   return `Upcoming in ${n} ${unit}${n === 1 ? "" : "s"}`;
 }
 

@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { arrival, departure, type Flight } from "@/lib/flight";
-import { span, time } from "@/lib/format";
-import { FLIGHT_COST, punctuality, upcoming, type Punctuality, type Saved, type SavedReply, type Spending } from "@/lib/saved";
+import { daysUntil, span, time } from "@/lib/format";
+import { FLIGHT_COST, punctuality, trackerLink, upcoming, type Leg, type Punctuality, type Saved, type SavedReply, type SaveReply, type Spending } from "@/lib/saved";
 import { alertState, startAlerts, stopAlerts, type AlertState } from "../alerts";
 import { api, ApiError, readCode, saveCode } from "../code";
 import RouteMap from "../RouteMap";
@@ -126,12 +126,14 @@ function AddFlight({ onAdded }: { onAdded: () => Promise<void> }) {
   const [date, setDate] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const [choose, setChoose] = useState<Leg[] | null>(null);
+  const save = async (from?: string) => {
     setBusy(true);
     setError("");
     try {
-      await api("saved", "POST", { number, date });
+      const reply = await api<SaveReply>("saved", "POST", { number, date, from });
+      setChoose(reply.choose ?? null);
+      if (reply.choose) return setBusy(false);
       setNumber("");
       setDate("");
       await onAdded();
@@ -141,26 +143,54 @@ function AddFlight({ onAdded }: { onAdded: () => Promise<void> }) {
     setBusy(false);
   };
   return (
-    <form onSubmit={submit}>
+    <form
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        save();
+      }}
+    >
       <div className="grid grid-cols-2 gap-2">
         <label className="flex min-w-0 flex-col gap-1 text-sm text-subtle">
           Flight number
-          <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="UA1450" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} maxLength={40} className={`${field} w-full flex-none`} />
+          <input value={number} onChange={(e) => (setNumber(e.target.value), setChoose(null))} placeholder="UA1450" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} maxLength={40} className={`${field} w-full flex-none`} />
         </label>
         <label className="flex min-w-0 flex-col gap-1 text-sm text-subtle">
           Day it leaves
-          <input type="date" value={date} min={today()} onChange={(e) => setDate(e.target.value)} className={`${field} w-full flex-none appearance-none`} suppressHydrationWarning />
+          <input type="date" value={date} min={today()} onChange={(e) => (setDate(e.target.value), setChoose(null))} className={`${field} w-full flex-none appearance-none`} suppressHydrationWarning />
         </label>
       </div>
       <button disabled={busy || !number.trim() || !date} className={`${action} mt-3 w-full`}>
         {busy ? "Saving…" : "Save flight"}
       </button>
+      {choose && <Legs legs={choose} busy={busy} onPick={save} />}
       {error && (
         <p role="alert" className="mt-2 text-sm text-bad">
           {error}
         </p>
       )}
     </form>
+  );
+}
+
+/** One number's flights on one day, to pick the right one. */
+function Legs({ legs, now, busy, onPick }: { legs: Leg[]; now?: string; busy: boolean; onPick: (from: string) => void }) {
+  return (
+    <div role="group" aria-label="Which flight is yours?" className="mt-3">
+      <p className="text-sm text-subtle">This number has {legs.length} flights that day. Which is yours?</p>
+      <div className="mt-2 flex flex-col gap-2">
+        {legs.map((l) => (
+          <button key={`${l.from}${l.leaves}`} type="button" disabled={busy} aria-pressed={now ? l.from === now : undefined} onClick={() => onPick(l.from)} className={`flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm hover:bg-lift disabled:opacity-60 ${l.from === now ? "border-good" : "border-line"}`}>
+            <span className="font-semibold">
+              {l.from} <span className="font-normal text-faint">to</span> {l.to}
+            </span>
+            <span className="text-subtle">
+              {time(l.leaves, l.fromTz)}
+              {l.arrives && ` to ${time(l.arrives, l.toTz)}`}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -180,7 +210,7 @@ function status(f: Flight, now: number): string {
       return `Left the gate at ${at(f.out.latest, f.from)}`;
   }
   const leaves = departure(f).latest;
-  return upcoming(leaves ? Date.parse(leaves) - now : 0);
+  return leaves && f.from ? upcoming(Date.parse(leaves) - now, daysUntil(leaves, f.from.tz, now)) : upcoming(0, 0);
 }
 
 /** Box and label colours. */
@@ -208,6 +238,24 @@ function Card({ saved: s, next, now, onRemoved }: { saved: Saved; next: boolean;
     await onRemoved?.();
     setBusy(false);
   };
+  // Some numbers have several flights a day. Until that's ruled out, the route can be changed.
+  const [choose, setChoose] = useState<Leg[] | null>(null);
+  const [note, setNote] = useState("");
+  const route = async (from?: string) => {
+    setBusy(true);
+    setNote("");
+    try {
+      const reply = await api<SaveReply>("saved", "PATCH", { id: s.id, from });
+      const only = reply.choose?.length === 1;
+      setChoose(only ? null : (reply.choose ?? null));
+      if (only) setNote("This is its only flight that day.");
+      if (from) await onRemoved?.();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "That didn't work. Try again.");
+    }
+    setBusy(false);
+  };
+  const changeable = onRemoved && f?.phase === "scheduled" && s.legs !== 1;
   const body = (
     <>
       {next && <p className="mb-1 text-xs font-semibold text-good">{underway ? "In progress" : "Next flight"}</p>}
@@ -232,18 +280,35 @@ function Card({ saved: s, next, now, onRemoved }: { saved: Saved; next: boolean;
     </>
   );
   return (
-    <li className={`flex rounded-xl border ${look.box} ${next ? "my-1 ring-2 ring-good ring-offset-2 ring-offset-canvas" : ""}`}>
-      {near ? (
-        <Link href={`/?f=${encodeURIComponent(s.ident)}&d=${s.date}`} className="min-w-0 flex-1 rounded-xl p-4 hover:bg-prose/5">
-          {body}
-        </Link>
-      ) : (
-        <div className="min-w-0 flex-1 p-4">{body}</div>
-      )}
-      {onRemoved && (
-        <button onClick={remove} disabled={busy} aria-label={`Remove ${s.ident} on ${dayName(s.date)}`} className="shrink-0 cursor-pointer self-start px-4 py-4 text-sm text-faint hover:text-prose disabled:opacity-60">
-          Remove
-        </button>
+    <li className={`rounded-xl border ${look.box} ${next ? "my-1 ring-2 ring-good ring-offset-2 ring-offset-canvas" : ""}`}>
+      <div className="flex">
+        {near ? (
+          <Link href={trackerLink(s)} className="min-w-0 flex-1 rounded-xl p-4 hover:bg-prose/5">
+            {body}
+          </Link>
+        ) : (
+          <div className="min-w-0 flex-1 p-4">{body}</div>
+        )}
+        {onRemoved && (
+          <button onClick={remove} disabled={busy} aria-label={`Remove ${s.ident} on ${dayName(s.date)}`} className="shrink-0 cursor-pointer self-start px-4 py-4 text-sm text-faint hover:text-prose disabled:opacity-60">
+            Remove
+          </button>
+        )}
+      </div>
+      {(changeable || note) && (
+        <div className="px-4 pb-3">
+          {changeable && !choose && (
+            <button onClick={() => route()} disabled={busy} className="-ml-2 min-h-9 cursor-pointer rounded-md px-2 text-sm text-faint underline underline-offset-2 hover:text-prose disabled:opacity-60">
+              {s.legs && s.legs > 1 && !s.from ? `${s.ident} has ${s.legs} flights that day. Check yours` : s.from ? "Change route" : "Wrong route?"}
+            </button>
+          )}
+          {choose && <Legs legs={choose} now={f?.from?.code} busy={busy} onPick={route} />}
+          {note && (
+            <p role="status" className="mt-1 text-sm text-subtle">
+              {note}
+            </p>
+          )}
+        </div>
       )}
     </li>
   );

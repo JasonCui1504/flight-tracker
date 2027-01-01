@@ -21,6 +21,7 @@ export default function Tracker() {
   const params = useSearchParams();
   const number = params.get("f") ?? "";
   const day = params.get("d") ?? "";
+  const from = params.get("from") ?? undefined;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -76,8 +77,8 @@ export default function Tracker() {
   const waiting = Boolean(number) && !data && !trouble;
   const flight = useMemo(() => {
     if (!data) return null;
-    return data.flights.find((f) => f.id === chosen) ?? (day ? onDay(data.flights, day) : null) ?? pickFlight(data.flights, data.at);
-  }, [data, chosen, day]);
+    return data.flights.find((f) => f.id === chosen) ?? (day ? onDay(data.flights, day, from) : null) ?? pickFlight(data.flights, data.at);
+  }, [data, chosen, day, from]);
 
   // Ask again when this flight is due another look, but only while someone's looking.
   const tried = data?.at ?? 0;
@@ -203,7 +204,7 @@ export default function Tracker() {
           <>
             {data.flights.length > 1 && <Dates flights={data.flights} flight={flight} now={now} onPick={setChosen} />}
             <Details flight={flight} now={now} heard={heard} guessed={Boolean(guess)} looked={looked} failed={Boolean(looked && fix?.failed)} locked={data.locked} />
-            {data.level === "full" && !data.viewer && <SaveFlight key={flight.id} flight={flight} saved={Boolean(day) && onDay([flight], day) !== null} />}
+            {data.level === "full" && !data.viewer && <SaveFlight key={flight.id} flight={flight} saved={Boolean(day) && onDay([flight], day, from) !== null} />}
           </>
         )}
 

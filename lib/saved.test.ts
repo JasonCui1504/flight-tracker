@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Flight, Phase } from "./flight.ts";
-import { finished, localDay, news, nextCheck, nowTold, onDay, punctuality, toldOf, upcoming, type Saved } from "./saved.ts";
+import { daysUntil } from "./format.ts";
+import { finished, fromOf, legsOn, localDay, news, nextCheck, nowTold, onDay, punctuality, toldOf, trackerLink, upcoming, type Saved } from "./saved.ts";
 import { fromAero, type AeroFlight } from "./sources.ts";
 
 const aero = (over: Partial<AeroFlight> = {}): Flight =>
@@ -83,12 +84,27 @@ test("checks follow the flight, and stop", () => {
 
 test("the countdown is in hours from a day before", () => {
   const H = 3_600_000;
-  assert.equal(upcoming(50 * H), "Upcoming in 2 days");
-  assert.equal(upcoming(24 * H), "Upcoming in 1 day");
-  assert.equal(upcoming(24 * H - 1), "Upcoming in 23 hours");
-  assert.equal(upcoming(1.9 * H), "Upcoming in 1 hour");
-  assert.equal(upcoming(0.5 * H), "Upcoming in less than 1 hour");
-  assert.equal(upcoming(-1), "Due to leave");
+  assert.equal(upcoming(50 * H, 3), "Upcoming in 3 days");
+  assert.equal(upcoming(24 * H, 1), "Upcoming in 1 day");
+  assert.equal(upcoming(24 * H - 1, 1), "Upcoming in 23 hours");
+  assert.equal(upcoming(1.9 * H, 0), "Upcoming in 1 hour");
+  assert.equal(upcoming(0.5 * H, 0), "Upcoming in less than 1 hour");
+  assert.equal(upcoming(-1, 0), "Due to leave");
+  // Days are the calendar's: late on Dec 31 in California, Feb 11 is 42 away.
+  assert.equal(daysUntil("2027-02-12T03:10:00Z", "America/Los_Angeles", Date.parse("2027-01-01T04:18:00Z")), 42);
+});
+
+test("one number, several flights a day", () => {
+  const leg = (from: string, to: string, out: string, over: Partial<AeroFlight> = {}) => aero({ fa_flight_id: from, origin: { code_iata: from, timezone: "America/Los_Angeles" }, destination: { code_iata: to, timezone: "America/Los_Angeles" }, scheduled_out: out, estimated_out: out, ...over });
+  const day = [leg("LAS", "SJC", "2027-01-06T05:00:00Z"), leg("SNA", "LAS", "2027-01-06T03:10:00Z"), leg("SNA", "LAS", "2027-01-06T03:10:00Z")];
+  assert.deepEqual(legsOn(day, "2027-01-05").map((f) => f.from!.code), ["SNA", "LAS"], "in order, each once");
+  assert.equal(onDay(day, "2027-01-05", "LAS")!.to!.code, "SJC");
+  assert.equal(onDay(day, "2027-01-05", "DEN"), null);
+  const first = leg("SNA", "LAS", "2027-01-06T03:10:00Z", arrived);
+  assert.equal(onDay([day[0], first], "2027-01-05", "SNA"), first, "it doesn't move on to the next one");
+  assert.equal(fromOf({ flight: first }), "SNA");
+  assert.equal(fromOf({ flight: first, from: "LAS" }), "LAS");
+  assert.equal(trackerLink({ ident: "WN2166", date: "2027-01-05", flight: first, from: "LAS" }), "/?f=WN2166&d=2027-01-05&from=LAS");
 });
 
 test("punctuality is about leaving, then about arriving", () => {

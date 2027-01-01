@@ -1,12 +1,10 @@
 import { PausedError } from "./budget";
 import { tellEveryone } from "./alerts";
 import { paidAnswer } from "./paid";
-import { finished, news, nextCheck, nowTold, onDay, toldOf, type Saved } from "./saved";
+import { finished, fromOf, legsOn, news, nextCheck, nowTold, onDay, toldOf, trackerLink, type Saved } from "./saved";
 import { lock, removeSaved, savedFlights, unlock, updateSaved } from "./store";
 
 const MIN = 60_000;
-
-export const trackerLink = (s: Pick<Saved, "ident" | "date">) => `/?f=${encodeURIComponent(s.ident)}&d=${s.date}`;
 
 /** The saved flights, after checking the ones that are due and sending what's new. */
 export async function watch(): Promise<{ flights: Saved[]; paused?: string }> {
@@ -25,10 +23,11 @@ export async function watch(): Promise<{ flights: Saved[]; paused?: string }> {
       for (const { s, i } of due) {
         try {
           const { at, flights: found } = await paidAnswer(s, 4 * MIN);
-          const flight = onDay(found, s.date) ?? s.flight;
+          const flight = onDay(found, s.date, fromOf(s)) ?? s.flight;
+          const legs = legsOn(found, s.date).length || s.legs;
           const message = flight && s.told ? news(flight, s.told) : null;
           const told = flight && (s.told ? nowTold(flight, s.told, Boolean(message)) : toldOf(flight));
-          flights[i] = { ...s, flight, checked: at, told };
+          flights[i] = { ...s, legs, flight, checked: at, told };
           const still = await updateSaved(flights[i]);
           if (message && still) await tellEveryone({ ...message, url: trackerLink(s), tag: s.id });
         } catch (e) {

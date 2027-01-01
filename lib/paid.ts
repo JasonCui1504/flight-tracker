@@ -3,7 +3,7 @@ import { unstable_cache } from "next/cache";
 import { airlineByCode } from "./airlines";
 import { checkBudget, monthEnd, PATHS_STOP_AT, spentThisMonth, STOP_AT } from "./budget";
 import { answerKeeps, type Flight } from "./flight";
-import { onDay, type Spending } from "./saved";
+import { legsOn, type Spending } from "./saved";
 import { aeroFlights, aeroSchedule } from "./sources";
 
 const MINUTE = 60_000;
@@ -44,23 +44,23 @@ const timetable = unstable_cache(
     await checkBudget(key, Date.now(), PATHS_STOP_AT);
     return aeroSchedule({ ident, icao, airline: airlineByCode(icao.slice(0, 3)) }, date, key);
   },
-  ["schedule-v1"],
+  ["schedule-v2"],
   { revalidate: 24 * 3600 },
 );
 
-/** A flight on a given day, up to a year ahead, or null if it isn't known. */
-export async function flightOn(q: { ident: string; icao: string }, date: string): Promise<{ flight: Flight | null; checked: number }> {
+/** Everything flown under this number on a given day, up to a year ahead. `checked` is 0 when that isn't known. */
+export async function legs(q: { ident: string; icao: string }, date: string): Promise<{ flights: Flight[]; checked: number }> {
   const ahead = Date.parse(`${date}T00:00:00Z`) - Date.now();
   if (ahead < 36 * 3_600_000) {
     const { at, flights } = await paidAnswer(q);
-    return { flight: onDay(flights, date), checked: at };
+    return { flights: legsOn(flights, date), checked: at };
   }
   // Not having the times yet is no reason not to save it.
   const flights = await timetable(q.ident, q.icao, date).catch((e) => {
     console.warn(`timetable ${q.icao} ${date}:`, e);
     return [];
   });
-  return { flight: onDay(flights, date), checked: flights.length ? Date.now() : 0 };
+  return { flights: legsOn(flights, date), checked: flights.length ? Date.now() : 0 };
 }
 
 // FlightAware's own figure is up to 10 minutes old, so there's no use asking for it every minute.

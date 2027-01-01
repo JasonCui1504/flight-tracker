@@ -5,7 +5,7 @@ import { PausedError, STOP_AT } from "@/lib/budget";
 import type { FlightReply } from "@/lib/flight";
 import { role } from "@/lib/owner";
 import { paidAnswer } from "@/lib/paid";
-import { onDay } from "@/lib/saved";
+import { fromOf, onDay } from "@/lib/saved";
 import { freeDetails, SourceError } from "@/lib/sources";
 import { savedFlights } from "@/lib/store";
 
@@ -20,15 +20,15 @@ export async function GET(request: NextRequest) {
     if (paid && given && !who) return Response.json({ error: "That code isn't right." }, { status: 401, ...noStore });
     const viewer = who === "viewer" || undefined;
     // The view code covers the saved flights that are near enough to have details.
-    const days = viewer && (await savedFlights()).filter((s) => s.icao === q.icao && Math.abs(Date.parse(s.date) - Date.now()) < 4 * 86_400_000).map((s) => s.date);
+    const mine = viewer && (await savedFlights()).filter((s) => s.icao === q.icao && Math.abs(Date.parse(s.date) - Date.now()) < 4 * 86_400_000);
 
     let paused: string | undefined;
-    if (who === "owner" || days?.length) {
+    if (who === "owner" || mine?.length) {
       try {
         const { at, used, flights } = await paidAnswer(q);
         const age = Math.max(0, Date.now() - at);
-        const reply: FlightReply = days
-          ? { flights: [...new Set(days.map((d) => onDay(flights, d)))].filter((f) => f !== null), level: "full", locked: false, viewer, age }
+        const reply: FlightReply = mine
+          ? { flights: [...new Set(mine.map((s) => onDay(flights, s.date, fromOf(s))))].filter((f) => f !== null), level: "full", locked: false, viewer, age }
           : { flights, level: "full", locked: false, age, spending: { used, limit: STOP_AT } };
         return Response.json(reply, noStore);
       } catch (e) {

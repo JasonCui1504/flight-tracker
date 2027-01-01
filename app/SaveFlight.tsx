@@ -16,7 +16,7 @@ export default function SaveFlight({ flight, saved }: { flight: Flight; saved: b
     setState("busy");
     setError("");
     try {
-      await api("saved", "POST", { number: flight.ident, date: localDay(leaves, flight.from!.tz) });
+      await api("saved", "POST", { number: flight.ident, date: localDay(leaves, flight.from!.tz), from: flight.from!.code });
       setState("saved");
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) return setState("saved");

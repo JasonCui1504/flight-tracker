@@ -113,11 +113,11 @@ export async function aeroFlights(q: Pick<Query, "ident" | "icao" | "airline">, 
 
 type Timetable = { scheduled?: { ident: string; ident_icao?: string | null; ident_iata?: string | null; actual_ident?: string | null; actual_ident_iata?: string | null; aircraft_type?: string | null; scheduled_out: string; scheduled_in: string; origin: string; origin_icao?: string | null; origin_iata?: string | null; destination: string; destination_icao?: string | null; destination_iata?: string | null }[] };
 
-/** The flights planned under this number around this day (one page: one billed query). */
+/** The flights planned under this number around this day (a second page, and a second $0.02, only past 15). */
 export async function aeroSchedule(q: Pick<Query, "ident" | "icao" | "airline">, date: string, key: string): Promise<Flight[]> {
   const day = (n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
   // The day at the airport can start 14 hours before, and end 12 after, the day in UTC.
-  const query = new URLSearchParams({ airline: q.icao.slice(0, 3), flight_number: q.icao.slice(3).replace(/\D/g, ""), include_codeshares: "true", max_pages: "1" });
+  const query = new URLSearchParams({ airline: q.icao.slice(0, 3), flight_number: q.icao.slice(3).replace(/\D/g, ""), include_codeshares: "true", max_pages: "2" });
   const r = await get(`https://aeroapi.flightaware.com/aeroapi/schedules/${day(-1)}/${day(2)}?${query}`, { "x-apikey": key });
   if (!r.ok) throw new Error(`schedules ${r.status}`);
   const { scheduled = [] } = (await r.json()) as Timetable;
