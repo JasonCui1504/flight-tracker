@@ -388,7 +388,7 @@ function Alerts({ ready, timer }: { ready: boolean; timer: SavedReply["timer"] }
         timer !== null &&
         (timer === "never" ? (
           <p className="mt-2 text-sm text-late">The background check hasn&apos;t run yet, so alerts only come while this page is open. The README says how to set up its timer.</p>
-        ) : timer > 20 * 60_000 ? (
+        ) : timer > 12 * 3_600_000 ? (
           <p className="mt-2 text-sm text-late">The background check hasn&apos;t reached the site for {span(timer)}, so alerts may come late.</p>
         ) : (
           state === "on" && <p className="mt-2 text-sm text-faint">Last background check: {timer < 60_000 ? "just now" : `${span(timer)} ago`}</p>
